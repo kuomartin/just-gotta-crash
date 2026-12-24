@@ -1,0 +1,890 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>三重路口碰撞模擬</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* 版面：左側俯視圖＋時間軸＋判定，右側參數欄；窄螢幕上下堆疊 */
+:root{
+  --bg:#f3f4f2; --panel:#ffffff; --fg:#1d2321; --muted:#5d6763; --line:#d5d9d6;
+  --accent:#b4531f; --moto:#d9741c; --police:#2d63c8; --ok:#1f8a4c; --bad:#c62f2f;
+  --mapbg:#2a2f2d; --chip:#eceeec; --hit2:#e0a224; --hit3:#8a5cc7;
+  --sans:"Noto Sans TC",system-ui,"PingFang TC","Microsoft JhengHei",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#151918; --panel:#1e2321; --fg:#e4e8e6; --muted:#9aa4a0; --line:#323936;
+  --accent:#e0864f; --moto:#f0913c; --police:#6c9cf0; --ok:#4cc07f; --bad:#f06464;
+  --mapbg:#101312; --chip:#2a302d; --hit2:#e8b24a; --hit3:#b48ae8; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#151918; --panel:#1e2321; --fg:#e4e8e6; --muted:#9aa4a0; --line:#323936;
+  --accent:#e0864f; --moto:#f0913c; --police:#6c9cf0; --ok:#4cc07f; --bad:#f06464;
+  --mapbg:#101312; --chip:#2a302d; --hit2:#e8b24a; --hit3:#b48ae8; color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:14px;line-height:1.5;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:16px 32px}
+header{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;margin-bottom:12px}
+h1{font-size:20px;margin:0;text-wrap:balance;letter-spacing:.02em}
+header p{margin:0;color:var(--muted);font-size:13px}
+.app{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:16px;align-items:start}
+@media (max-width:960px){.app{grid-template-columns:minmax(0,1fr)}}
+.col{display:flex;flex-direction:column;gap:12px;min-width:0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px}
+.mapwrap{position:relative;background:var(--mapbg);border-radius:8px;overflow:hidden;aspect-ratio:4/3;max-width:100%;touch-action:none}
+canvas#map{display:block;width:100%;height:100%;cursor:grab}
+canvas#map.drag{cursor:grabbing}
+.maptools{position:absolute;top:8px;right:8px;display:flex;flex-direction:column;gap:6px}
+.maptools button{width:32px;height:32px;padding:0;font-size:16px}
+.legend{position:absolute;left:8px;bottom:8px;display:flex;flex-wrap:wrap;gap:4px 10px;background:rgba(0,0,0,.55);color:#eee;border-radius:6px;padding:4px 8px;font-size:12px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+button,select,input{font:inherit;color:inherit}
+button{background:var(--chip);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer}
+button:hover{border-color:var(--muted)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.timeline{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;gap:8px;align-items:center}
+.timeline input[type=range]{width:100%}
+.tmarks{position:relative;height:8px;margin:0 8px}
+.tmarks span{position:absolute;top:0;width:3px;height:8px;transform:translateX(-50%);background:currentColor;border-radius:1px}
+.tlist{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:12px;color:var(--muted);margin-top:4px}
+.tlist i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px}
+.tlist b{font-family:var(--mono);font-weight:500;color:var(--fg)}
+.tnow{font-family:var(--mono);font-variant-numeric:tabular-nums;min-width:7.5em;text-align:right}
+.verdict{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.pill{display:inline-block;padding:3px 12px;border-radius:999px;font-weight:700;color:#fff}
+.pill.hit{background:var(--bad)}.pill.miss{background:var(--ok)}
+.sub{color:var(--muted);font-size:13px}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{padding:4px 6px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--muted);font-weight:500}
+td.num{font-family:var(--mono)}
+.tbl{overflow-x:auto}
+details{background:var(--panel);border:1px solid var(--line);border-radius:8px}
+details>summary{cursor:pointer;padding:10px 12px;font-weight:700;list-style:none;display:flex;align-items:center;gap:8px}
+details>summary::-webkit-details-marker{display:none}
+details>summary::before{content:"▸";color:var(--muted);transition:transform .15s}
+details[open]>summary::before{transform:rotate(90deg)}
+details .body{padding:0 12px 12px;display:flex;flex-direction:column;gap:10px}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px}
+.f{display:flex;flex-direction:column;gap:2px;min-width:0}
+.f label{font-size:12px;color:var(--muted)}
+.f input,.f select{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:4px 6px;font-family:var(--mono);font-variant-numeric:tabular-nums}
+.f select{font-family:var(--sans)}
+.f.wide{grid-column:1/-1}
+.hint{font-size:12px;color:var(--muted);margin:0}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.stack{display:flex;flex-direction:column;gap:8px}
+h2{font-size:16px;margin:0;text-wrap:balance}
+.axes{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px 10px;align-items:end}
+.go button{width:100%}
+.hmwrap{position:relative;aspect-ratio:16/10;max-width:100%}
+canvas#hm{display:block;width:100%;height:100%;cursor:crosshair}
+.dtcard{display:flex;flex-direction:column;gap:6px;border-color:var(--accent)}
+.dthead{font-weight:700}
+.dtrow{display:grid;grid-template-columns:minmax(0,1fr) 6.5em auto;gap:8px;align-items:center}
+.dtrow input[type=range]{width:100%;accent-color:var(--accent)}
+.dtrow input[type=number]{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:4px 6px;font-family:var(--mono);font-size:16px;font-variant-numeric:tabular-nums}
+.occ{display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid var(--line)}
+.occ span{flex:1;min-width:0}
+textarea{width:100%;min-height:60px;font-family:var(--mono);font-size:12px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:5px;padding:6px;word-break:break-all}
+.note{font-size:12px;color:var(--muted);line-height:1.6}
+.note p{margin:0 0 6px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+
+<header>
+  <h1>三重路口碰撞模擬</h1>
+  <p>光復路 × 興德路，俯視。預設值重建 2026-12-22 深夜的事故，所有幾何與車輛參數都可以改。</p>
+</header>
+
+<div class="app">
+  <div class="col">
+    <div class="mapwrap" id="mapwrap">
+      <canvas id="map" aria-label="路口俯視圖"></canvas>
+      <div class="maptools">
+        <button id="zin" title="放大" aria-label="放大">＋</button>
+        <button id="zout" title="縮小" aria-label="縮小">－</button>
+        <button id="zfit" title="回到路口" aria-label="回到路口">⌖</button>
+      </div>
+      <div class="legend">
+        <span><i style="background:var(--moto)"></i>機車</span>
+        <span><i style="background:var(--police)"></i>警車</span>
+        <span><i style="background:#3fd27f"></i>看得到</span>
+        <span><i style="background:#ff5a5a"></i>被擋</span>
+        <span><i style="background:rgba(255,80,80,.45)"></i>衝突區</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="timeline">
+        <button id="play" class="primary" aria-label="播放">▶ 播放</button>
+        <select id="rate" aria-label="播放速度"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option></select>
+        <div style="min-width:0"><input type="range" id="t" min="0" max="1" step="0.001" value="0" aria-label="時間"><div class="tmarks" id="tmarks"></div></div>
+        <span class="tnow" id="tnow">t = 0.000 s</span>
+      </div>
+      <div class="tlist" id="tlist"></div>
+      <p class="hint">t = 0 是機車不反應時車頭進入路口的時刻。拖曳時間軸可以逐格看。</p>
+    </div>
+
+    <div class="card" id="result"></div>
+
+    <section class="card stack" aria-labelledby="hm_h">
+      <h2 id="hm_h">碰撞區域</h2>
+      <p class="hint">任選兩個參數當座標軸，其他參數沿用目前設定。每一格都跑一次完整模擬。點一下格子，就把那組數值套用到上方的模擬。</p>
+      <div class="axes">
+        <div class="f"><label for="hx">橫軸</label><select id="hx"></select></div>
+        <div class="f"><label for="hx0">最小</label><input id="hx0" type="number" step="any"></div>
+        <div class="f"><label for="hx1">最大</label><input id="hx1" type="number" step="any"></div>
+        <div class="f"><label for="hy">縱軸</label><select id="hy"></select></div>
+        <div class="f"><label for="hy0">最小</label><input id="hy0" type="number" step="any"></div>
+        <div class="f"><label for="hy1">最大</label><input id="hy1" type="number" step="any"></div>
+        <div class="f"><label for="hres">格數</label><select id="hres"><option value="60">60 × 60</option><option value="100" selected>100 × 100</option><option value="160">160 × 160</option></select></div>
+        <div class="f go"><button id="hrun" class="primary">計算</button></div>
+      </div>
+      <p class="hint" id="hmsg"></p>
+      <div class="hmwrap"><canvas id="hm" aria-label="碰撞區域熱圖"></canvas></div>
+      <div class="tlist" id="hlegend"></div>
+      <p class="hint" id="hhover">把游標移到圖上可以看該格的結果。</p>
+    </section>
+
+    <section class="card stack" aria-labelledby="iv_h">
+      <h2 id="iv_h">會撞的區間</h2>
+      <p class="hint">只改一個參數、其他固定，用掃描加二分法求出會撞的邊界，精確到 0.001。</p>
+      <div class="axes">
+        <div class="f"><label for="ip">參數</label><select id="ip"></select></div>
+        <div class="f"><label for="ip0">最小</label><input id="ip0" type="number" step="any"></div>
+        <div class="f"><label for="ip1">最大</label><input id="ip1" type="number" step="any"></div>
+        <div class="f go"><button id="irun" class="primary">求解</button></div>
+      </div>
+      <div id="iout" class="tbl"></div>
+    </section>
+
+    <section class="card stack" aria-labelledby="sf_h">
+      <h2 id="sf_h">機車安全速度上限</h2>
+      <p class="hint">在 ±3 秒內的任何時間差下都不會撞的最高機車速度（km/h）。機車設為看到警車後煞車，其他參數（車道、警車行為、遮蔽物）沿用目前設定。這是剛好不撞的臨界值，沒有留安全餘裕。</p>
+      <div class="row"><button id="srun" class="primary">計算</button><span class="hint" id="smsg"></span></div>
+      <div id="sout" class="tbl"></div>
+    </section>
+  </div>
+
+  <div class="col">
+    <div class="card dtcard">
+      <label for="dt_n" class="dthead">到達路口時間差</label>
+      <div class="dtrow">
+        <input type="range" id="dt_r" min="-3" max="3" step="0.01" aria-label="到達路口時間差滑桿">
+        <input type="number" id="dt_n" step="0.01" inputmode="decimal">
+        <span class="sub">s</span>
+      </div>
+      <p class="hint">警車車頭比機車車頭晚多少秒進入路口，以兩車都不反應來算。正值是警車晚到，負值是警車先到。路口邊線是圖上的白色實線：警車碰到興德路西行車道外緣，機車碰到光復路東側路緣。</p>
+    </div>
+    <details open>
+      <summary><span class="sw" style="background:var(--moto)"></span>機車</summary>
+      <div class="body"><div class="grid" id="pm"></div></div>
+    </details>
+    <details open>
+      <summary><span class="sw" style="background:var(--police)"></span>警車</summary>
+      <div class="body"><div class="grid" id="pp"></div></div>
+    </details>
+    <details>
+      <summary>道路與車道</summary>
+      <div class="body">
+        <div class="grid" id="proad"></div>
+        <p class="hint">光復路以南北向為準，警車由北往南。興德路的角度是兩條行車方向的夾角，改角度時以分隔島邊線與光復路中線的交點為軸旋轉。車道 1 是最內側（靠中線或分隔島）。</p>
+      </div>
+    </details>
+    <details>
+      <summary>遮蔽物</summary>
+      <div class="body">
+        <div id="occlist"></div>
+        <div class="row">
+          <button id="occedit">編輯頂點</button>
+          <button id="occadd">新增矩形</button>
+          <button id="occreset">還原預設</button>
+        </div>
+        <p class="hint">開啟「編輯頂點」後，拖曳圖上的白點即可移動頂點；在邊上雙擊可新增頂點，在頂點上雙擊可刪除。</p>
+      </div>
+    </details>
+    <details>
+      <summary>分享情境</summary>
+      <div class="body">
+        <p class="hint">情境碼包含所有參數。把情境碼接在這個頁面的網址後面（網址＋#＋情境碼），別人打開就是同一組情境；也可以貼到下方載入。</p>
+        <textarea id="code" readonly aria-label="情境碼"></textarea>
+        <div class="row">
+          <button id="copy">複製情境碼</button>
+          <button id="load">載入貼上的情境碼</button>
+          <button id="reset">全部還原為事故預設</button>
+        </div>
+        <textarea id="paste" placeholder="把情境碼貼在這裡" aria-label="貼上情境碼"></textarea>
+        <p class="hint" id="sharemsg"></p>
+      </div>
+    </details>
+    <div class="card note">
+      <p><b>這是什麼：</b>在這組假設下兩車能不能錯開的運動學模型。它不能判定肇事責任。</p>
+      <p><b>預設值來源：</b>路口、號誌與受損位置取自新聞報導；車速 67.8／87.4 km/h 取自網路上流傳的事故分析圖卡，未經查證；兩車都在最內側車道、都沒有減速，是傳聞說法；時間差 −0.06 s 是依新聞所述的車損反推的：機車車頭撞上警車左側前後車門，接觸點約在警車車頭後 2.5 m（時間差在 −0.14～0.04 s 之間都是機車撞警車左側）；行向、車道位置、遮蔽物輪廓是從空照圖推估的。</p>
+      <p><b>判定方法：</b>兩車以矩形外框每 1 ms 檢查是否重疊。另用「衝突區時間窗」解析解交叉比對：兩車佔用衝突區的時段重疊即視為會撞，這個方法偏保守。</p>
+      <p>底圖：內政部國土測繪中心 2024 正射影像（政府資料開放授權）。道路：© OpenStreetMap 貢獻者。</p>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ---------- 底圖對位：aerial.jpg 每像素 0.13524 m，(520,604) 為世界原點（光復路中線與興德路南側路中心交會處） ----------
+const IMG={src:"aerial.jpg",w:1024,h:1024,ox:520,oy:604,k:0.13524};
+
+const DEFAULT={
+  dt:-0.06,                                // 警車比機車晚進入路口的秒數（兩車都不反應時）
+  A:{axis:2.0,lanes:3,nb:2,w:3.2},         // 光復路：中線 E 座標；南下車道在中線西側，北上在東側
+  B:{theta:76,qE:2.0,qN:5.9,lanes:3,w:3.3},// 興德路西行：分隔島邊線通過 (qE,qN)
+  m:{lane:1,off:0,v:67.8,trig:"none",tt:-2,delay:1.6,act:"brake",dec:5,acc:3,vmax:100,L:1.9,W:0.7,eye:0.6},
+  p:{lane:1,off:0,v:87.4,trig:"none",tt:-2,delay:1.0,act:"brake",dec:7,acc:3,vmax:130,L:4.6,W:1.8,eye:2.0},
+  occ:[
+    {name:"東北角建物",on:true,pts:[[15.5,150],[15.5,45.6],[16.2,35.1],[21.7,30.2],[150,61.4],[150,150]]},
+    {name:"路邊停車",on:false,pts:[[6.8,37],[8.8,37],[8.8,48],[6.8,48]]}
+  ]
+};
+const clone=o=>JSON.parse(JSON.stringify(o));
+let S=clone(DEFAULT);
+
+// ---------- 向量 ----------
+const add=(a,b)=>[a[0]+b[0],a[1]+b[1]], sub=(a,b)=>[a[0]-b[0],a[1]-b[1]], mul=(a,s)=>[a[0]*s,a[1]*s];
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1], cross=(a,b)=>a[0]*b[1]-a[1]*b[0];
+const leftN=d=>[-d[1],d[0]], rightN=d=>[d[1],-d[0]];
+
+// ---------- 幾何：由道路參數求兩車行車線 ----------
+function geometry(s){
+  const dA=[0,-1];                                   // 南下
+  const th=s.B.theta*Math.PI/180;
+  const dB=[-Math.sin(th),-Math.cos(th)];            // 西行，與南下夾角 = theta
+  const pA=add(add([s.A.axis,0],mul(rightN(dA),(s.p.lane-0.5)*s.A.w)),mul(leftN(dA),s.p.off));
+  const pB=add(add([s.B.qE,s.B.qN],mul(rightN(dB),(s.m.lane-0.5)*s.B.w)),mul(leftN(dB),s.m.off));
+  // 兩線交點 C
+  const C=meet(pA,dA,pB,dB);
+  // 路口邊線：警車碰到興德路西行車道外緣、機車碰到光復路東側路緣
+  const edgeB=add([s.B.qE,s.B.qN],mul(rightN(dB),s.B.lanes*s.B.w));
+  const edgeA=[s.A.axis+s.A.nb*s.A.w,0];
+  const entP=meet(pA,dA,edgeB,dB), entM=meet(pB,dB,edgeA,dA);
+  return {dA,dB,pA,pB,C,edgeA,edgeB,entP,entM,
+          uEp:dot(sub(entP,C),dA),uEm:dot(sub(entM,C),dB),
+          sinphi:Math.abs(cross(dA,dB)),cosphi:Math.abs(dot(dA,dB))};
+}
+// 兩直線 p+t·d 與 q+s·e 的交點
+function meet(p,d,q,e){return add(p,mul(d,cross(sub(q,p),e)/cross(d,e)));}
+
+// ---------- 運動學（u = 車頭沿行車線、相對交點 C 的位置，m） ----------
+// tEnter：不反應時車頭進入路口的時刻；uEnter：路口邊線相對交點的位置（負值）
+function mkVeh(p,dir,C,tEnter,uEnter){
+  const v0=Math.max(p.v,1)/3.6;
+  return {p,dir,C,v0,T:tEnter-uEnter/v0,dec:Math.max(p.dec,0.1),acc:Math.max(p.acc,0.01),vmax:Math.max(p.vmax,1)/3.6,
+          act:p.act,tr:Infinity,L:p.L,W:p.W,eye:Math.min(p.eye,p.L)};
+}
+function uAt(v,t){
+  if(t<=v.tr) return v.v0*(t-v.T);
+  const ur=v.v0*(v.tr-v.T), tau=t-v.tr;
+  if(v.act==="brake"){
+    const ts=v.v0/v.dec;
+    if(tau>=ts) return ur+v.v0*v.v0/(2*v.dec);
+    return ur+v.v0*tau-v.dec*tau*tau/2;
+  }
+  if(v.vmax<=v.v0) return ur+v.v0*tau;
+  const tm=(v.vmax-v.v0)/v.acc;
+  if(tau<=tm) return ur+v.v0*tau+v.acc*tau*tau/2;
+  return ur+(v.v0+v.vmax)/2*tm+v.vmax*(tau-tm);
+}
+function vAt(v,t){
+  if(t<=v.tr) return v.v0;
+  const tau=t-v.tr;
+  if(v.act==="brake") return Math.max(0,v.v0-v.dec*tau);
+  if(v.vmax<=v.v0) return v.v0;
+  return Math.min(v.vmax,v.v0+v.acc*tau);
+}
+// 解析：車頭到達 u = target 的時刻（到不了回傳 Infinity）
+function timeAt(v,target){
+  const ur=v.v0*(v.tr-v.T);
+  if(v.tr===Infinity||ur>=target) return v.T+target/v.v0;
+  const d=target-ur;
+  if(v.act==="brake"){
+    const stop=v.v0*v.v0/(2*v.dec);
+    if(d>stop) return Infinity;
+    return v.tr+(v.v0-Math.sqrt(Math.max(0,v.v0*v.v0-2*v.dec*d)))/v.dec;
+  }
+  if(v.vmax<=v.v0) return v.tr+d/v.v0;
+  const tm=(v.vmax-v.v0)/v.acc, dm=(v.v0+v.vmax)/2*tm;
+  if(d<=dm) return v.tr+(-v.v0+Math.sqrt(v.v0*v.v0+2*v.acc*d))/v.acc;
+  return v.tr+tm+(d-dm)/v.vmax;
+}
+function frontAt(v,t){return add(v.C,mul(v.dir,uAt(v,t)));}
+function corners(v,t){
+  const f=frontAt(v,t), n=leftN(v.dir), b=mul(v.dir,-v.L), h=mul(n,v.W/2);
+  return [add(f,h),sub(f,h),add(add(f,b),mul(h,-1)),add(add(f,b),h)];
+}
+function eyeAt(v,t){return add(frontAt(v,t),mul(v.dir,-v.eye));}
+
+// ---------- 視線與碰撞 ----------
+function segX(a,b,c,d){
+  const d1=cross(sub(b,a),sub(c,a)), d2=cross(sub(b,a),sub(d,a));
+  const d3=cross(sub(d,c),sub(a,c)), d4=cross(sub(d,c),sub(b,c));
+  return d1*d2<0&&d3*d4<0;
+}
+function blocked(a,b,occ){
+  for(const o of occ){ if(!o.on) continue; const P=o.pts;
+    for(let i=0;i<P.length;i++) if(segX(a,b,P[i],P[(i+1)%P.length])) return true; }
+  return false;
+}
+// 觀察者看得到對方任一角即算看到；回傳看得到的那一角（或 null）
+function sees(vi,vj,t,occ){
+  const e=eyeAt(vi,t);
+  for(const c of corners(vj,t)) if(!blocked(e,c,occ)) return c;
+  return null;
+}
+function overlap(P,Q){
+  for(const R of [P,Q]) for(let i=0;i<4;i++){
+    const ax=leftN(sub(R[(i+1)%4],R[i]));
+    let a0=Infinity,a1=-Infinity,b0=Infinity,b1=-Infinity;
+    for(const p of P){const x=dot(p,ax);a0=Math.min(a0,x);a1=Math.max(a1,x);}
+    for(const q of Q){const x=dot(q,ax);b0=Math.min(b0,x);b1=Math.max(b1,x);}
+    if(a1<b0||b1<a0) return false;
+  }
+  return true;
+}
+function ptSeg(p,a,b){const ab=sub(b,a);const t=Math.max(0,Math.min(1,dot(sub(p,a),ab)/dot(ab,ab)));return Math.hypot(...sub(p,add(a,mul(ab,t))));}
+function rectGap(P,Q){
+  let d=Infinity;
+  for(const [X,Y] of [[P,Q],[Q,P]]) for(const p of X) for(let i=0;i<4;i++) d=Math.min(d,ptSeg(p,Y[i],Y[(i+1)%4]));
+  return d;
+}
+
+// ---------- 單次模擬 ----------
+function simulate(s){
+  const G=geometry(s);
+  const m=mkVeh(s.m,G.dB,G.C,0,G.uEm), p=mkVeh(s.p,G.dA,G.C,s.dt,G.uEp);
+  const V={m,p};
+  const tStart=Math.min(m.T,p.T)-4.5, tEnd=Math.max(m.T,p.T)+2.5;
+  for(const k of ["m","p"]){const q=s[k]; if(q.trig==="time") V[k].tr=q.tt+q.delay;}
+  const see={m:null,p:null};
+  const pairs=[["m","p"],["p","m"]];
+  const dt=0.01;
+  for(let t=tStart;t<=tEnd&&(see.m===null||see.p===null);t+=dt){
+    for(const [i,j] of pairs){
+      if(see[i]!==null) continue;
+      if(sees(V[i],V[j],t,s.occ)){
+        let lo=Math.max(tStart,t-dt),hi=t;
+        if(t===tStart) see[i]=tStart;
+        else{ for(let n=0;n<22;n++){const mid=(lo+hi)/2; if(sees(V[i],V[j],mid,s.occ)) hi=mid; else lo=mid;} see[i]=hi; }
+        if(s[i].trig==="sight") V[i].tr=see[i]+s[i].delay;
+      }
+    }
+  }
+  // 精確碰撞：矩形 SAT，1 ms；距離遠時跳步
+  let contact=null, gap={d:Infinity,t:null};
+  const rsum=Math.hypot(m.L,m.W)/2+Math.hypot(p.L,p.W)/2;
+  for(let t=tStart;t<=tEnd;){
+    const cm=add(frontAt(m,t),mul(m.dir,-m.L/2)), cp=add(frontAt(p,t),mul(p.dir,-p.L/2));
+    const dist=Math.hypot(...sub(cm,cp));
+    const P=corners(m,t),Q=corners(p,t);
+    if(dist>rsum+1){
+      const g=rectGap(P,Q); if(g<gap.d) gap={d:g,t};
+      t+=Math.max(0.001,(dist-rsum-0.5)/(vAt(m,t)+vAt(p,t)+1)); continue;
+    }
+    if(overlap(P,Q)){contact=t;gap={d:0,t};break;}
+    const g=rectGap(P,Q); if(g<gap.d) gap={d:g,t};
+    t+=0.001;
+  }
+  // 解析：衝突區時間窗
+  const hm=(p.W/2)/G.sinphi+(m.W/2)*G.cosphi/G.sinphi;
+  const hp=(m.W/2)/G.sinphi+(p.W/2)*G.cosphi/G.sinphi;
+  const win={m:[timeAt(m,-hm),timeAt(m,hm+m.L)],p:[timeAt(p,-hp),timeAt(p,hp+p.L)]};
+  win.hit=Math.max(win.m[0],win.p[0])<Math.min(win.m[1],win.p[1]);
+  return {G,V,tStart,tEnd,see,contact,gap,win,hm,hp};
+}
+
+// 撞擊型態：0 錯開、1 機車車頭撞警車側面、2 警車車頭撞機車側面、3 車頭角對角
+function impact(r){
+  if(r.contact===null) return {type:0,text:"錯開"};
+  const {V,contact}=r, mf=frontAt(V.m,contact), pf=frontAt(V.p,contact), rel=sub(mf,pf);
+  const back=dot(rel,mul(V.p.dir,-1)), lat=dot(rel,leftN(V.p.dir)), mBack=dot(rel,V.m.dir);
+  if(back>0.05) return {type:1,back,text:`機車車頭撞警車${lat>=0?"左":"右"}側，距警車車頭 ${back.toFixed(1)} m`};
+  if(mBack>0.05) return {type:2,back:mBack,text:`警車車頭撞機車側面，距機車車頭 ${mBack.toFixed(1)} m`};
+  return {type:3,text:"兩車車頭角對角相撞"};
+}
+
+// ---------- 可掃描的參數 ----------
+const PARAMS=[
+  {id:"dt",label:"到達路口時間差",unit:"s",min:-1.5,max:1.5},
+  {id:"m.v",label:"機車初速",unit:"km/h",min:10,max:110},
+  {id:"p.v",label:"警車初速",unit:"km/h",min:20,max:130},
+  {id:"m.delay",label:"機車反應延遲",unit:"s",min:0,max:3,veh:"m"},
+  {id:"p.delay",label:"警車反應延遲",unit:"s",min:0,max:3,veh:"p"},
+  {id:"m.dec",label:"機車減速度",unit:"m/s²",min:1,max:9,veh:"m"},
+  {id:"p.dec",label:"警車減速度",unit:"m/s²",min:1,max:9,veh:"p"},
+  {id:"m.acc",label:"機車加速度",unit:"m/s²",min:0.5,max:6,veh:"m"},
+  {id:"p.acc",label:"警車加速度",unit:"m/s²",min:0.5,max:6,veh:"p"},
+  {id:"B.theta",label:"兩路夾角",unit:"°",min:45,max:120},
+  {id:"m.off",label:"機車車道內橫移",unit:"m",min:-1.5,max:1.5},
+  {id:"p.off",label:"警車車道內橫移",unit:"m",min:-1.5,max:1.5}
+];
+const P=id=>PARAMS.find(p=>p.id===id);
+function getP(s,id){const [a,b]=id.split(".");return b?s[a][b]:s[a];}
+function setP(s,id,v){const [a,b]=id.split(".");if(b) s[a][b]=v; else s[a]=v;}
+// 參數屬於設為「不反應」的車輛時，掃描不會有變化
+function inert(id,s){const p=P(id);return p.veh&&s[p.veh].trig==="none";}
+
+// ---------- 參數表單 ----------
+const VEH_FIELDS=[
+  ["v","初速","km/h",0.1],
+  ["lane","車道","",1],["off","車道內橫移（左＋）","m",0.1],
+  ["trig","反應觸發","",null],["tt","觸發時刻","s",0.01],
+  ["delay","反應延遲","s",0.05],["act","反應動作","",null],
+  ["dec","減速度","m/s²",0.1],["acc","加速度","m/s²",0.1],
+  ["vmax","加速上限","km/h",1],["L","車長","m",0.1],
+  ["W","車寬","m",0.05],["eye","眼睛距車頭","m",0.1]
+];
+function field(id,label,unit,step,val,opts){
+  const wrap=document.createElement("div");wrap.className="f";
+  const lab=document.createElement("label");lab.htmlFor=id;lab.textContent=unit?`${label}（${unit}）`:label;
+  let el;
+  if(opts){el=document.createElement("select");for(const [v,t] of opts){const o=document.createElement("option");o.value=v;o.textContent=t;el.appendChild(o);}el.value=val;}
+  else{el=document.createElement("input");el.type="number";el.step=step;el.value=val;el.inputMode="decimal";}
+  el.id=id;wrap.append(lab,el);return {wrap,el};
+}
+function buildVeh(k,host){
+  host.innerHTML="";
+  for(const [f,label,unit,step] of VEH_FIELDS){
+    let opts=null;
+    if(f==="trig") opts=[["sight","看到對方"],["time","固定時刻"],["none","不反應"]];
+    if(f==="act") opts=[["brake","煞車"],["accel","加速"]];
+    if(f==="lane"){const n=(k==="m"?S.B:S.A).lanes;opts=Array.from({length:n},(_,i)=>[String(i+1),i===0?"1（最內側）":i===n-1?`${i+1}（最外側）`:String(i+1)]);}
+    const {wrap,el}=field(`${k}_${f}`,label,unit,step,String(S[k][f]),opts);
+    el.addEventListener("input",()=>{S[k][f]=(f==="trig"||f==="act")?el.value:Number(el.value);if(f==="lane")S[k][f]=Number(el.value);refreshVisibility();changed();});
+    host.appendChild(wrap);
+  }
+  refreshVisibility();
+}
+function refreshVisibility(){
+  for(const k of ["m","p"]){
+    const q=S[k], show=(f,on)=>{const el=document.getElementById(`${k}_${f}`);if(el) el.parentElement.hidden=!on;};
+    show("tt",q.trig==="time"); show("delay",q.trig!=="none"); show("act",q.trig!=="none");
+    show("dec",q.trig!=="none"&&q.act==="brake"); show("acc",q.trig!=="none"&&q.act==="accel"); show("vmax",q.trig!=="none"&&q.act==="accel");
+  }
+}
+const ROAD_FIELDS=[
+  ["A","lanes","光復路南下車道數","",1],["A","nb","光復路北上車道數","",1],["A","w","光復路車道寬","m",0.05],["A","axis","光復路中線位置（東＋）","m",0.1],
+  ["B","theta","兩路夾角","°",0.5],["B","lanes","興德路西行車道數","",1],["B","w","興德路車道寬","m",0.05],
+  ["B","qN","興德路分隔島邊線（北＋）","m",0.1]
+];
+function buildRoad(){
+  const host=document.getElementById("proad");host.innerHTML="";
+  for(const [g,f,label,unit,step] of ROAD_FIELDS){
+    const {wrap,el}=field(`r_${g}_${f}`,label,unit,step,String(S[g][f]));
+    el.addEventListener("input",()=>{
+      let v=Number(el.value);
+      if(f==="lanes"){v=Math.max(1,Math.min(6,Math.round(v)));S[g][f]=v;
+        const k=g==="A"?"p":"m"; if(S[k].lane>v) S[k].lane=v; buildVeh(k,document.getElementById(k==="m"?"pm":"pp"));}
+      else if(f==="nb") S[g][f]=Math.max(0,Math.min(6,Math.round(v)));
+      else if(f==="theta") S[g][f]=Math.max(20,Math.min(160,v));
+      else S[g][f]=v;
+      changed();
+    });
+    host.appendChild(wrap);
+  }
+}
+function buildOcc(){
+  const host=document.getElementById("occlist");host.innerHTML="";
+  S.occ.forEach((o,i)=>{
+    const row=document.createElement("div");row.className="occ";
+    const cb=document.createElement("input");cb.type="checkbox";cb.checked=o.on;cb.id=`occ_${i}`;
+    const lab=document.createElement("span");lab.textContent=`${o.name}（${o.pts.length} 個頂點）`;
+    const del=document.createElement("button");del.textContent="刪除";del.setAttribute("aria-label",`刪除${o.name}`);
+    cb.addEventListener("change",()=>{o.on=cb.checked;changed();});
+    del.addEventListener("click",()=>{S.occ.splice(i,1);buildOcc();changed();});
+    row.append(cb,lab,del);host.appendChild(row);
+  });
+}
+function syncDt(){document.getElementById("dt_r").value=S.dt;document.getElementById("dt_n").value=S.dt;}
+for(const id of ["dt_r","dt_n"]) document.getElementById(id).addEventListener("input",e=>{
+  const v=Number(e.target.value); if(!isFinite(v)) return;
+  S.dt=v; document.getElementById(id==="dt_r"?"dt_n":"dt_r").value=v; changed();
+});
+function buildAll(){syncDt();buildVeh("m",document.getElementById("pm"));buildVeh("p",document.getElementById("pp"));buildRoad();buildOcc();}
+
+// ---------- 分享碼（base64url，只含 A–Z a–z 0–9 - _） ----------
+function encode(s){const b=new TextEncoder().encode(JSON.stringify(s));let bin="";b.forEach(x=>bin+=String.fromCharCode(x));return btoa(bin).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");}
+function decode(c){c=c.trim().replace(/^#/,"").replace(/-/g,"+").replace(/_/g,"/");const bin=atob(c);const b=Uint8Array.from(bin,x=>x.charCodeAt(0));return JSON.parse(new TextDecoder().decode(b));}
+function adopt(obj){
+  const s=clone(DEFAULT);
+  for(const g of ["A","B","m","p"]) if(obj[g]) Object.assign(s[g],obj[g]);
+  if(typeof obj.dt==="number") s.dt=obj.dt;
+  if(Array.isArray(obj.occ)) s.occ=obj.occ;
+  S=s;buildAll();changed();
+}
+
+// ---------- 畫布 ----------
+const cv=document.getElementById("map"), ctx=cv.getContext("2d");
+const img=new Image(); img.src=IMG.src; img.onload=()=>draw();
+const view={cx:6,cy:12,s:9};
+let R=null, tCur=0, editOcc=false;
+function css(n){return getComputedStyle(document.documentElement).getPropertyValue(n).trim();}
+function resize(){const r=cv.getBoundingClientRect(),dpr=window.devicePixelRatio||1;cv.width=Math.round(r.width*dpr);cv.height=Math.round(r.height*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);draw();}
+function W2S(p){const r=cv.getBoundingClientRect();return [r.width/2+(p[0]-view.cx)*view.s, r.height/2-(p[1]-view.cy)*view.s];}
+function S2W(x,y){const r=cv.getBoundingClientRect();return [view.cx+(x-r.width/2)/view.s, view.cy-(y-r.height/2)/view.s];}
+function poly(P){ctx.beginPath();P.forEach((p,i)=>{const q=W2S(p);i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]);});ctx.closePath();}
+function line(a,b){const A=W2S(a),B=W2S(b);ctx.beginPath();ctx.moveTo(A[0],A[1]);ctx.lineTo(B[0],B[1]);}
+
+function drawRoads(G){
+  // 車道帶：光復路南下（交點以北 70 m）、興德路西行（交點以東 70 m）
+  const strips=[
+    {base:[S.A.axis,0],d:G.dA,n:S.A.lanes,w:S.A.w,from:-70,to:8,sel:S.p.lane,col:css("--police")},
+    {base:[S.A.axis,0],d:G.dA,n:S.A.nb,w:S.A.w,from:-70,to:8,sel:0,col:css("--police"),flip:true},
+    {base:[S.B.qE,S.B.qN],d:G.dB,n:S.B.lanes,w:S.B.w,from:-75,to:8,sel:S.m.lane,col:css("--moto")}
+  ];
+  // 讓車道帶的起訖以交點為準
+  for(const st of strips){
+    const r=st.flip?leftN(st.d):rightN(st.d), along=dot(sub(G.C,st.base),st.d);
+    const a=along+st.from, b=along+st.to;
+    for(let i=0;i<st.n;i++){
+      const o0=i*st.w,o1=(i+1)*st.w;
+      const P=[add(add(st.base,mul(st.d,a)),mul(r,o0)),add(add(st.base,mul(st.d,b)),mul(r,o0)),add(add(st.base,mul(st.d,b)),mul(r,o1)),add(add(st.base,mul(st.d,a)),mul(r,o1))];
+      poly(P);
+      ctx.fillStyle=(i+1===st.sel)?hexA(st.col,0.22):"rgba(255,255,255,0.05)";ctx.fill();
+      ctx.strokeStyle="rgba(255,255,255,0.55)";ctx.lineWidth=1;ctx.setLineDash(i===0?[]:[6,6]);
+      line(P[0],P[1]);ctx.stroke();ctx.setLineDash([]);
+      if(i===st.n-1){line(P[3],P[2]);ctx.stroke();}
+    }
+  }
+  // 路口邊線（進入路口的計時點）
+  ctx.strokeStyle="#fff";ctx.lineWidth=3;
+  for(const [e,d,v] of [[G.entP,G.dA,S.p],[G.entM,G.dB,S.m]]){
+    const n=leftN(d), h=Math.max(1.6,v.W);
+    line(add(e,mul(n,h)),add(e,mul(n,-h)));ctx.stroke();
+  }
+}
+function hexA(h,a){h=h.replace("#","");if(h.length===3)h=h.split("").map(c=>c+c).join("");const n=parseInt(h,16);return `rgba(${n>>16&255},${n>>8&255},${n&255},${a})`;}
+
+function drawVeh(v,t,col,alpha,label){
+  const P=corners(v,t);
+  poly(P);ctx.fillStyle=hexA(col,alpha);ctx.fill();ctx.strokeStyle=hexA(col,Math.min(1,alpha+0.4));ctx.lineWidth=1.5;ctx.stroke();
+  // 車頭標記
+  line(P[0],P[1]);ctx.strokeStyle="#fff";ctx.lineWidth=2.5;ctx.stroke();
+  if(label){const c=W2S(add(frontAt(v,t),mul(v.dir,-v.L/2)));ctx.fillStyle="#fff";ctx.font="12px "+css("--sans");ctx.textAlign="center";ctx.fillText(label,c[0],c[1]-Math.max(10,v.W*view.s));}
+}
+
+function draw(){
+  if(!R) return;
+  const r=cv.getBoundingClientRect();
+  ctx.fillStyle=css("--mapbg");ctx.fillRect(0,0,r.width,r.height);
+  if(img.complete&&img.naturalWidth){
+    const tl=W2S([-IMG.ox*IMG.k, IMG.oy*IMG.k]);
+    ctx.globalAlpha=0.8;ctx.drawImage(img,tl[0],tl[1],IMG.w*IMG.k*view.s,IMG.h*IMG.k*view.s);ctx.globalAlpha=1;
+  }
+  const {G,V}=R;
+  drawRoads(G);
+  // 衝突區
+  const a=(S.p.W/2)/G.sinphi, b=(S.m.W/2)/G.sinphi;
+  poly([add(add(G.C,mul(G.dB,a)),mul(G.dA,b)),add(add(G.C,mul(G.dB,a)),mul(G.dA,-b)),add(add(G.C,mul(G.dB,-a)),mul(G.dA,-b)),add(add(G.C,mul(G.dB,-a)),mul(G.dA,b))]);
+  ctx.fillStyle="rgba(255,80,80,0.45)";ctx.fill();
+  // 行車線
+  ctx.setLineDash([4,4]);ctx.lineWidth=1.5;
+  for(const [v,col] of [[V.m,css("--moto")],[V.p,css("--police")]]){line(add(G.C,mul(v.dir,-90)),add(G.C,mul(v.dir,15)));ctx.strokeStyle=col;ctx.stroke();}
+  ctx.setLineDash([]);
+  // 遮蔽物
+  for(const o of S.occ){
+    poly(o.pts);ctx.fillStyle=o.on?"rgba(20,20,20,0.62)":"rgba(20,20,20,0.18)";ctx.fill();
+    ctx.strokeStyle=o.on?"#ffd27a":"rgba(255,210,122,0.4)";ctx.lineWidth=1.5;ctx.setLineDash(o.on?[]:[4,4]);ctx.stroke();ctx.setLineDash([]);
+    if(editOcc) for(const p of o.pts){const q=W2S(p);ctx.beginPath();ctx.arc(q[0],q[1],5,0,7);ctx.fillStyle="#fff";ctx.fill();ctx.strokeStyle="#000";ctx.lineWidth=1;ctx.stroke();}
+  }
+  const tv=R.contact!==null?Math.min(tCur,R.contact):tCur;
+  // 事件殘影
+  for(const [k,col] of [["m",css("--moto")],["p",css("--police")]]){
+    if(R.see[k]!==null&&R.see[k]<tv) drawVeh(V[k],R.see[k],col,0.12,null);
+    if(V[k].tr<tv) drawVeh(V[k],V[k].tr,col,0.12,null);
+  }
+  // 視線（機車→警車、警車→機車）
+  for(const [i,j,col] of [["m","p","m"],["p","m","p"]]){
+    const c=sees(V[i],V[j],tv,S.occ), e=eyeAt(V[i],tv);
+    const tgt=c||add(frontAt(V[j],tv),mul(V[j].dir,-V[j].L/2));
+    line(e,tgt);ctx.strokeStyle=c?"#3fd27f":"#ff5a5a";ctx.lineWidth=i==="m"?2:1;ctx.setLineDash(c?[]:[5,4]);ctx.stroke();ctx.setLineDash([]);
+  }
+  drawVeh(V.p,tv,css("--police"),0.85,`警車 ${(vAt(V.p,tv)*3.6).toFixed(1)}`);
+  drawVeh(V.m,tv,css("--moto"),0.9,`機車 ${(vAt(V.m,tv)*3.6).toFixed(1)}`);
+  if(R.contact!==null&&tCur>=R.contact){
+    const c=W2S(add(frontAt(V.m,R.contact),mul(V.m.dir,-0.3)));
+    ctx.beginPath();ctx.arc(c[0],c[1],18,0,7);ctx.strokeStyle="#ff3b3b";ctx.lineWidth=3;ctx.stroke();
+  }
+  // 比例尺與北向
+  const sb=10*view.s;ctx.fillStyle="#fff";ctx.strokeStyle="#fff";ctx.lineWidth=2;
+  ctx.beginPath();ctx.moveTo(12,20);ctx.lineTo(12+sb,20);ctx.moveTo(12,16);ctx.lineTo(12,24);ctx.moveTo(12+sb,16);ctx.lineTo(12+sb,24);ctx.stroke();
+  ctx.font="12px "+css("--mono");ctx.textAlign="left";ctx.fillText("10 m",16+sb,24);
+  ctx.textAlign="center";ctx.fillText("N",r.width-60,22);ctx.beginPath();ctx.moveTo(r.width-60,28);ctx.lineTo(r.width-60,46);ctx.moveTo(r.width-64,32);ctx.lineTo(r.width-60,28);ctx.lineTo(r.width-56,32);ctx.stroke();
+}
+
+// ---------- 判定面板與時間軸 ----------
+const fmt=(x,d=2)=>x===null||!isFinite(x)?"—":x.toFixed(d);
+function render(){
+  const {V,see,contact,gap,win,tStart,tEnd}=R;
+  const tEnd2=contact!==null?Math.min(tEnd,contact+1.0):tEnd;
+  const rng=document.getElementById("t");rng.min=tStart;rng.max=tEnd2;
+  if(tCur<tStart||tCur>tEnd2) tCur=tStart;
+  rng.value=tCur;
+  const ref=contact!==null?contact:gap.t;
+  const dC=(k,t)=>t===null?null:-uAt(V[k],t);
+  const rows=[["m","機車"],["p","警車"]].map(([k,n])=>{
+    const q=S[k], trig=q.trig==="sight"?"看到後":q.trig==="time"?"固定時刻":"不反應";
+    const tr=V[k].tr;
+    return `<tr><td>${n}</td><td class="num">${fmt(see[k])}</td><td class="num">${fmt(dC(k,see[k]),1)}</td><td class="num">${fmt(see[k]!==null&&ref!==null?ref-see[k]:null)}</td><td class="num">${isFinite(tr)?fmt(tr):"—"}</td><td class="num">${ref!==null?fmt(vAt(V[k],ref)*3.6,1):"—"}</td></tr>`;
+  }).join("");
+  const agree=(contact!==null)===win.hit;
+  const how=contact!==null?impact(R).text:"";
+  document.getElementById("result").innerHTML=`
+    <div class="verdict">
+      <span class="pill ${contact!==null?"hit":"miss"}">${contact!==null?"碰撞":"錯開"}</span>
+      <span>${contact!==null?`t = ${fmt(contact,3)} s 接觸；${how}`:`最近距離 ${fmt(gap.d)} m（t = ${fmt(gap.t,3)} s）`}</span>
+      <span class="sub">時間窗解析：${win.hit?"重疊（會撞）":"不重疊"}${agree?"，與矩形檢查一致":"，與矩形檢查不一致：兩車同時在衝突區內，但外框沒有碰到"}</span>
+    </div>
+    <div class="tbl" style="margin-top:8px"><table>
+      <thead><tr><th></th><th>看到對方 t</th><th>當時距交點 m</th><th>距${contact!==null?"碰撞":"最近"} s</th><th>開始反應 t</th><th>${contact!==null?"碰撞":"最近"}時車速</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+    <div class="tbl" style="margin-top:8px"><table>
+      <thead><tr><th>衝突區時間窗</th><th>進入 t</th><th>離開 t</th></tr></thead>
+      <tbody><tr><td>機車</td><td class="num">${fmt(win.m[0],3)}</td><td class="num">${isFinite(win.m[1])?fmt(win.m[1],3):"停在區外／區內"}</td></tr>
+      <tr><td>警車</td><td class="num">${fmt(win.p[0],3)}</td><td class="num">${isFinite(win.p[1])?fmt(win.p[1],3):"停在區外／區內"}</td></tr></tbody></table></div>`;
+  // 時間軸標記
+  const marks=[];
+  if(see.m!==null) marks.push([see.m,"機車看到",css("--moto")]);
+  if(isFinite(V.m.tr)) marks.push([V.m.tr,"機車反應",css("--moto")]);
+  if(see.p!==null) marks.push([see.p,"警車看到",css("--police")]);
+  if(isFinite(V.p.tr)) marks.push([V.p.tr,"警車反應",css("--police")]);
+  if(contact!==null) marks.push([contact,"碰撞",css("--bad")]);
+  const host=document.getElementById("tmarks");
+  const vis=marks.filter(([t])=>t>=tStart&&t<=tEnd2);
+  host.innerHTML=vis.map(([t,l,c])=>`<span style="left:${(t-tStart)/(tEnd2-tStart)*100}%;color:${c}" title="${l} ${t.toFixed(3)} s"></span>`).join("");
+  document.getElementById("tlist").innerHTML=vis.map(([t,l,c])=>`<span><i style="background:${c}"></i>${l} <b>${t.toFixed(2)}</b></span>`).join("");
+  document.getElementById("tnow").textContent=`t = ${tCur.toFixed(3)} s`;
+  document.getElementById("code").value=encode(S);
+  draw();
+  if(typeof HM!=="undefined"&&HM){
+    drawHeat();
+    if(sigWithout(S,[HM.xId,HM.yId])!==HM.sig) document.getElementById("hmsg").textContent="參數已變更，熱圖還是舊的結果，按「計算」更新。";
+  }
+}
+
+let pending=0;
+function changed(){cancelAnimationFrame(pending);pending=requestAnimationFrame(()=>{R=simulate(S);render();});}
+
+// ---------- 播放 ----------
+let playing=false,last=0;
+const playBtn=document.getElementById("play");
+function setPlaying(on){playing=on;playBtn.textContent=on?"❚❚ 暫停":"▶ 播放";playBtn.setAttribute("aria-label",on?"暫停":"播放");if(on){last=performance.now();requestAnimationFrame(tick);}}
+function tick(now){
+  if(!playing) return;
+  const rate=Number(document.getElementById("rate").value), rng=document.getElementById("t");
+  tCur+=(now-last)/1000*rate;last=now;
+  if(tCur>=Number(rng.max)){tCur=Number(rng.max);setPlaying(false);}
+  rng.value=tCur;document.getElementById("tnow").textContent=`t = ${tCur.toFixed(3)} s`;draw();
+  if(playing) requestAnimationFrame(tick);
+}
+playBtn.addEventListener("click",()=>{const rng=document.getElementById("t");if(!playing&&tCur>=Number(rng.max)-1e-6) tCur=Number(rng.min);setPlaying(!playing);});
+document.getElementById("t").addEventListener("input",e=>{setPlaying(false);tCur=Number(e.target.value);document.getElementById("tnow").textContent=`t = ${tCur.toFixed(3)} s`;draw();});
+
+// ---------- 地圖互動：平移、縮放、編輯遮蔽頂點 ----------
+let dragging=null;
+function hitVertex(x,y){
+  if(!editOcc) return null;
+  for(let i=0;i<S.occ.length;i++) for(let j=0;j<S.occ[i].pts.length;j++){const q=W2S(S.occ[i].pts[j]);if(Math.hypot(q[0]-x,q[1]-y)<9) return [i,j];}
+  return null;
+}
+function local(e){const r=cv.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top];}
+cv.addEventListener("pointerdown",e=>{
+  const [x,y]=local(e);const hv=hitVertex(x,y);
+  dragging=hv?{type:"v",i:hv[0],j:hv[1]}:{type:"pan",x,y,cx:view.cx,cy:view.cy};
+  cv.setPointerCapture(e.pointerId);cv.classList.add("drag");
+});
+cv.addEventListener("pointermove",e=>{
+  if(!dragging) return;const [x,y]=local(e);
+  if(dragging.type==="pan"){view.cx=dragging.cx-(x-dragging.x)/view.s;view.cy=dragging.cy+(y-dragging.y)/view.s;draw();}
+  else{const w=S2W(x,y);S.occ[dragging.i].pts[dragging.j]=[+w[0].toFixed(2),+w[1].toFixed(2)];changed();}
+});
+cv.addEventListener("pointerup",()=>{dragging=null;cv.classList.remove("drag");});
+cv.addEventListener("dblclick",e=>{
+  if(!editOcc) return;const [x,y]=local(e);const hv=hitVertex(x,y);
+  if(hv){const o=S.occ[hv[0]];if(o.pts.length>3){o.pts.splice(hv[1],1);buildOcc();changed();}return;}
+  const w=S2W(x,y);
+  for(const o of S.occ) for(let j=0;j<o.pts.length;j++){const a=o.pts[j],b=o.pts[(j+1)%o.pts.length];
+    if(ptSeg(w,a,b)*view.s<8){o.pts.splice(j+1,0,[+w[0].toFixed(2),+w[1].toFixed(2)]);buildOcc();changed();return;}}
+});
+cv.addEventListener("wheel",e=>{e.preventDefault();const [x,y]=local(e);const w=S2W(x,y);view.s=Math.max(2,Math.min(60,view.s*Math.exp(-e.deltaY*0.0015)));const w2=S2W(x,y);view.cx+=w[0]-w2[0];view.cy+=w[1]-w2[1];draw();},{passive:false});
+document.getElementById("zin").onclick=()=>{view.s=Math.min(60,view.s*1.3);draw();};
+document.getElementById("zout").onclick=()=>{view.s=Math.max(2,view.s/1.3);draw();};
+document.getElementById("zfit").onclick=()=>{fit();draw();};
+function fit(){const r=cv.getBoundingClientRect();view.s=Math.max(3,Math.min(r.width,r.height)/75);if(R){view.cx=R.G.C[0]+6;view.cy=R.G.C[1]+12;}}
+
+document.getElementById("occedit").onclick=e=>{editOcc=!editOcc;e.target.textContent=editOcc?"完成編輯":"編輯頂點";e.target.classList.toggle("primary",editOcc);draw();};
+document.getElementById("occadd").onclick=()=>{const c=[view.cx,view.cy];S.occ.push({name:`遮蔽物 ${S.occ.length+1}`,on:true,pts:[[c[0]-2,c[1]-2],[c[0]+2,c[1]-2],[c[0]+2,c[1]+2],[c[0]-2,c[1]+2]]});buildOcc();if(!editOcc)document.getElementById("occedit").click();changed();};
+document.getElementById("occreset").onclick=()=>{S.occ=clone(DEFAULT.occ);buildOcc();changed();};
+document.getElementById("reset").onclick=()=>{S=clone(DEFAULT);buildAll();fit();changed();document.getElementById("sharemsg").textContent="已還原為事故預設。";};
+document.getElementById("copy").onclick=async()=>{const ta=document.getElementById("code");
+  try{await navigator.clipboard.writeText(ta.value);document.getElementById("sharemsg").textContent="已複製情境碼。";}
+  catch{ta.focus();ta.select();document.getElementById("sharemsg").textContent="無法直接複製，已選取情境碼，請手動複製。";}};
+document.getElementById("load").onclick=()=>{try{adopt(decode(document.getElementById("paste").value));document.getElementById("sharemsg").textContent="已載入情境。";}
+  catch{document.getElementById("sharemsg").textContent="情境碼無法解讀，請確認是完整複製的內容。";}};
+
+// ---------- 碰撞區域熱圖 ----------
+const TYPE_LABEL=["錯開","機車車頭撞警車側面","警車車頭撞機車側面","車頭角對角"];
+const typeColor=t=>[css("--chip"),css("--bad"),css("--hit2"),css("--hit3")][t];
+function rgbOf(h){h=h.replace("#","");if(h.length===3)h=h.split("").map(c=>c+c).join("");const n=parseInt(h,16);return [n>>16&255,n>>8&255,n&255];}
+const sleep=()=>new Promise(r=>setTimeout(r,0));
+function fillSelect(id,val){const el=document.getElementById(id);el.innerHTML=PARAMS.map(p=>`<option value="${p.id}">${p.label}（${p.unit}）</option>`).join("");el.value=val;}
+function axisDefaults(sel,a,b){const p=P(document.getElementById(sel).value);document.getElementById(a).value=p.min;document.getElementById(b).value=p.max;}
+fillSelect("hx","dt");fillSelect("hy","m.v");fillSelect("ip","dt");
+axisDefaults("hx","hx0","hx1");axisDefaults("hy","hy0","hy1");axisDefaults("ip","ip0","ip1");
+document.getElementById("hx").onchange=()=>axisDefaults("hx","hx0","hx1");
+document.getElementById("hy").onchange=()=>axisDefaults("hy","hy0","hy1");
+document.getElementById("ip").onchange=()=>axisDefaults("ip","ip0","ip1");
+
+let HM=null, hmGen=0;
+const hcv=document.getElementById("hm"), hctx=hcv.getContext("2d");
+const HMARG={l:56,r:12,t:12,b:40};
+// 熱圖只在「座標軸以外的參數」改變時才算過期
+function sigWithout(s,ids){const w=clone(s);for(const id of ids) setP(w,id,0);return JSON.stringify(w);}
+async function runHeat(){
+  const gen=++hmGen;
+  const xId=document.getElementById("hx").value, yId=document.getElementById("hy").value;
+  const x0=Number(document.getElementById("hx0").value), x1=Number(document.getElementById("hx1").value);
+  const y0=Number(document.getElementById("hy0").value), y1=Number(document.getElementById("hy1").value);
+  const n=Number(document.getElementById("hres").value), msg=document.getElementById("hmsg");
+  if(xId===yId){msg.textContent="橫軸與縱軸請選不同的參數。";return;}
+  if(!(x1>x0&&y1>y0)){msg.textContent="最大值要大於最小值。";return;}
+  const w=clone(S), grid=new Uint8Array(n*n);
+  const H={xId,yId,x0,x1,y0,y1,n,grid,sig:sigWithout(S,[xId,yId])};
+  const notes=[xId,yId].filter(id=>inert(id,S)).map(id=>P(id).label);
+  let idx=0;
+  while(idx<n*n){
+    const t0=performance.now();
+    while(idx<n*n&&performance.now()-t0<30){
+      const i=idx%n, j=Math.floor(idx/n);
+      setP(w,xId,x0+(x1-x0)*(i+0.5)/n); setP(w,yId,y1-(y1-y0)*(j+0.5)/n);
+      grid[idx]=impact(simulate(w)).type; idx++;
+    }
+    if(gen!==hmGen) return;
+    msg.textContent=`計算中 ${Math.round(idx/(n*n)*100)}%`;
+    await sleep();
+  }
+  HM=H;
+  const cnt=[0,0,0,0];grid.forEach(t=>cnt[t]++);
+  msg.textContent=`完成，${n*n} 格中有 ${n*n-cnt[0]} 格會撞。`+(notes.length?` 注意：${notes.join("、")}所屬的車設為不反應，這個軸不會有變化。`:"");
+  document.getElementById("hlegend").innerHTML=[1,2,3,0].map(t=>`<span><i style="background:${typeColor(t)}"></i>${TYPE_LABEL[t]} <b>${(cnt[t]/(n*n)*100).toFixed(1)}%</b></span>`).join("");
+  drawHeat();
+}
+function niceTicks(a,b,k=5){const span=b-a,step0=span/k,mag=Math.pow(10,Math.floor(Math.log10(step0)));const step=[1,2,2.5,5,10].map(m=>m*mag).find(s=>s>=step0);const out=[];for(let v=Math.ceil(a/step)*step;v<=b+1e-9;v+=step) out.push(+v.toFixed(6));return out;}
+function drawHeat(){
+  const r=hcv.getBoundingClientRect(), dpr=window.devicePixelRatio||1;
+  hcv.width=Math.round(r.width*dpr);hcv.height=Math.round(r.height*dpr);hctx.setTransform(dpr,0,0,dpr,0,0);
+  hctx.clearRect(0,0,r.width,r.height);
+  if(!HM) return;
+  const {x0,x1,y0,y1,n,grid,xId,yId}=HM, pw=r.width-HMARG.l-HMARG.r, ph=r.height-HMARG.t-HMARG.b;
+  const off=document.createElement("canvas");off.width=n;off.height=n;const oc=off.getContext("2d");const im=oc.createImageData(n,n);
+  const cols=[0,1,2,3].map(t=>rgbOf(typeColor(t)));
+  for(let k=0;k<n*n;k++){const c=cols[grid[k]];im.data.set([c[0],c[1],c[2],255],k*4);}
+  oc.putImageData(im,0,0);
+  hctx.imageSmoothingEnabled=false;hctx.drawImage(off,HMARG.l,HMARG.t,pw,ph);
+  const X=v=>HMARG.l+(v-x0)/(x1-x0)*pw, Y=v=>HMARG.t+(y1-v)/(y1-y0)*ph;
+  hctx.strokeStyle=css("--line");hctx.lineWidth=1;hctx.strokeRect(HMARG.l,HMARG.t,pw,ph);
+  hctx.fillStyle=css("--muted");hctx.font="11px "+css("--mono");
+  hctx.textAlign="center";for(const v of niceTicks(x0,x1)){hctx.fillText(String(v),X(v),HMARG.t+ph+14);hctx.fillRect(X(v),HMARG.t+ph,1,4);}
+  hctx.textAlign="right";for(const v of niceTicks(y0,y1)){hctx.fillText(String(v),HMARG.l-6,Y(v)+4);hctx.fillRect(HMARG.l-4,Y(v),4,1);}
+  hctx.font="12px "+css("--sans");hctx.fillStyle=css("--fg");
+  hctx.textAlign="center";hctx.fillText(`${P(xId).label}（${P(xId).unit}）`,HMARG.l+pw/2,r.height-6);
+  hctx.save();hctx.translate(14,HMARG.t+ph/2);hctx.rotate(-Math.PI/2);hctx.fillText(`${P(yId).label}（${P(yId).unit}）`,0,0);hctx.restore();
+  // 目前情境的位置
+  const cx=getP(S,xId), cy=getP(S,yId);
+  if(cx>=x0&&cx<=x1&&cy>=y0&&cy<=y1){
+    hctx.strokeStyle=css("--fg");hctx.lineWidth=1.5;hctx.setLineDash([4,3]);
+    hctx.beginPath();hctx.moveTo(X(cx),HMARG.t);hctx.lineTo(X(cx),HMARG.t+ph);hctx.moveTo(HMARG.l,Y(cy));hctx.lineTo(HMARG.l+pw,Y(cy));hctx.stroke();hctx.setLineDash([]);
+    hctx.beginPath();hctx.arc(X(cx),Y(cy),5,0,7);hctx.fillStyle=css("--fg");hctx.fill();
+  }
+}
+function heatAt(e){
+  if(!HM) return null;
+  const r=hcv.getBoundingClientRect(), x=e.clientX-r.left, y=e.clientY-r.top;
+  const pw=r.width-HMARG.l-HMARG.r, ph=r.height-HMARG.t-HMARG.b;
+  const fx=(x-HMARG.l)/pw, fy=(y-HMARG.t)/ph;
+  if(fx<0||fx>1||fy<0||fy>1) return null;
+  return {x:HM.x0+fx*(HM.x1-HM.x0), y:HM.y1-fy*(HM.y1-HM.y0)};
+}
+const round3=v=>Math.round(v*1000)/1000;
+hcv.addEventListener("mousemove",e=>{
+  const h=heatAt(e), out=document.getElementById("hhover");
+  if(!h){out.textContent="把游標移到圖上可以看該格的結果。";return;}
+  const w=clone(S);setP(w,HM.xId,h.x);setP(w,HM.yId,h.y);
+  out.textContent=`${P(HM.xId).label} ${h.x.toFixed(2)}、${P(HM.yId).label} ${h.y.toFixed(2)}：${impact(simulate(w)).text}`;
+});
+hcv.addEventListener("click",e=>{
+  const h=heatAt(e);if(!h) return;
+  setP(S,HM.xId,round3(h.x));setP(S,HM.yId,round3(h.y));buildAll();changed();
+});
+document.getElementById("hrun").onclick=runHeat;
+new ResizeObserver(()=>drawHeat()).observe(hcv);
+
+// ---------- 單一參數的會撞區間 ----------
+async function runInterval(){
+  const id=document.getElementById("ip").value, a=Number(document.getElementById("ip0").value), b=Number(document.getElementById("ip1").value);
+  const out=document.getElementById("iout");
+  if(!(b>a)){out.innerHTML=`<p class="hint">最大值要大於最小值。</p>`;return;}
+  const w=clone(S), N=600;
+  const f=v=>{setP(w,id,v);return impact(simulate(w)).type;};
+  const xs=[],ts=[];
+  for(let i=0;i<=N;i++){const v=a+(b-a)*i/N;xs.push(v);ts.push(f(v));if(i%100===0) await sleep();}
+  // 型態改變處用二分法找邊界
+  const cuts=[a];const types=[ts[0]];
+  for(let i=1;i<=N;i++) if(ts[i]!==ts[i-1]){
+    let lo=xs[i-1],hi=xs[i];const tl=ts[i-1];
+    for(let k=0;k<16;k++){const m=(lo+hi)/2;if(f(m)===tl) lo=m; else hi=m;}
+    cuts.push((lo+hi)/2);types.push(ts[i]);
+  }
+  cuts.push(b);
+  const rows=[];
+  for(let i=0;i<types.length;i++) if(types[i]!==0) rows.push([cuts[i],cuts[i+1],types[i]]);
+  const p=P(id), cur=getP(S,id);
+  const note=inert(id,S)?`<p class="hint">注意：${p.label}所屬的車設為不反應，這個參數不會改變結果。</p>`:"";
+  out.innerHTML=rows.length?`<table><thead><tr><th>撞擊型態</th><th>從</th><th>到</th><th>寬度</th></tr></thead><tbody>${rows.map(([x,y,t])=>`<tr><td><span class="sw" style="background:${typeColor(t)}"></span> ${TYPE_LABEL[t]}</td><td class="num">${x===a?"≤ ":""}${x.toFixed(3)}</td><td class="num">${y===b?"≥ ":""}${y.toFixed(3)}</td><td class="num">${(y-x).toFixed(3)}</td></tr>`).join("")}</tbody></table><p class="hint">單位：${p.unit}。目前值 ${cur}；落在範圍邊緣的區間（標 ≤ 或 ≥）可能延伸到範圍外。</p>${note}`
+    :`<p class="hint">在 ${a}～${b} ${p.unit} 之間都不會撞。</p>${note}`;
+}
+document.getElementById("irun").onclick=runInterval;
+
+// ---------- 安全速度上限表 ----------
+const SF_DELAY=[0,0.5,0.75,1.0,1.6,2.0], SF_DEC=[3,5,6.17,7];
+async function runSafe(){
+  const msg=document.getElementById("smsg"), out=document.getElementById("sout");
+  const w=clone(S);w.m.trig="sight";w.m.act="brake";
+  const res=SF_DELAY.map(()=>SF_DEC.map(()=>null));
+  const safe=v=>{w.m.v=v;for(let d=-3;d<=3.0001;d+=0.04){w.dt=d;if(simulate(w).contact!==null) return false;}return true;};
+  let done=0;
+  for(let i=0;i<SF_DELAY.length;i++) for(let j=0;j<SF_DEC.length;j++){
+    w.m.delay=SF_DELAY[i];w.m.dec=SF_DEC[j];
+    let lo=5,hi=150;
+    if(!safe(lo)) res[i][j]="< 5";
+    else if(safe(hi)) res[i][j]="> 150";
+    else{ for(let k=0;k<9;k++){const m=(lo+hi)/2;if(safe(m)) lo=m; else hi=m;} res[i][j]=Math.floor(lo); }
+    done++;msg.textContent=`計算中 ${done}/${SF_DELAY.length*SF_DEC.length}`;await sleep();
+  }
+  msg.textContent=`完成。目前機車車速 ${S.m.v} km/h。`;
+  out.innerHTML=`<table><thead><tr><th>反應延遲</th>${SF_DEC.map(d=>`<th>${d} m/s²</th>`).join("")}</tr></thead><tbody>${
+    SF_DELAY.map((d,i)=>`<tr><td>${d} s${d===0.75?"（有預期）":d===1.6?"（突發）":""}</td>${res[i].map(v=>`<td class="num">${v}</td>`).join("")}</tr>`).join("")}</tbody></table>
+    <p class="hint">時間差每 0.04 s 取一點，速度以二分法求到約 0.3 km/h。反應延遲是從看得到警車任一角，到煞車開始作用的時間。</p>`;
+}
+document.getElementById("srun").onclick=runSafe;
+
+// ---------- 啟動 ----------
+buildAll();
+try{if(location.hash.length>1) adopt(decode(location.hash.slice(1)));}catch{}
+R=simulate(S);
+new ResizeObserver(()=>{const first=!cv.width;resize();if(first){fit();draw();}}).observe(document.getElementById("mapwrap"));
+fit();tCur=R.tStart;render();
+// 開場停在碰撞前約 1.5 秒
+tCur=Math.max(R.tStart,(R.contact??0)-1.5);render();
+(async()=>{await runHeat();await runInterval();await runSafe();})();
+</script>
+
+</body></html>
