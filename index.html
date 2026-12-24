@@ -857,10 +857,10 @@ for(const id of ["dt_r","dt_n"]) document.getElementById(id).addEventListener("i
 function buildAll(){syncDt();buildVeh("m");buildVeh("p");buildRoad();buildOcc();buildLim();}
 
 // ---------- 分享連結：# 後面是場地、情境與滑桿上下界（base64url） ----------
-const ARTIFACT_URL="https://claude.ai/artifact/4MJJAZNct8C77i2b4DFxzv", SHARE_VER=2;
+const SHARE_VER=2;
 function encode(s){const b=new TextEncoder().encode(JSON.stringify({ver:SHARE_VER,...s}));let bin="";b.forEach(x=>bin+=String.fromCharCode(x));return btoa(bin).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");}
 function decode(c){c=c.trim().replace(/^#/,"").replace(/-/g,"+").replace(/_/g,"/");const bin=atob(c);const b=Uint8Array.from(bin,x=>x.charCodeAt(0));return JSON.parse(new TextDecoder().decode(b));}
-const shareLink=()=>`${ARTIFACT_URL}#${encode(S)}`;
+const shareLink=()=>`${location.origin}${location.pathname}#${encode(S)}`;
 function adopt(obj){
   if(obj.ver!==SHARE_VER) throw new Error("unsupported");
   const s=clone(DEFAULT);
