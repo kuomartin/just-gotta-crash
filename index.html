@@ -25,7 +25,10 @@
 body{background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:14px;line-height:1.5;
   padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:16px 32px}
 header{display:flex;flex-direction:column;gap:4px;margin-bottom:12px}
-.hd{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px}
+/* 分頁列捲動時固定在頂端，標題列則隨頁面捲走 */
+.bar{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 12px;margin:0 calc(-1*max(16px,env(safe-area-inset-left,0px))) 12px;padding:0 max(16px,env(safe-area-inset-left,0px));background:var(--bg);border-bottom:1px solid var(--line)}
+.bar .acts{padding:4px 0}
+.bar .linkbox{margin-bottom:8px}
 header p.warn{color:var(--fg)}
 footer{margin-top:16px;font-size:12px;color:var(--muted)}
 dialog{background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:16px;width:min(640px,calc(100% - 32px));max-height:calc(100% - 32px)}
@@ -99,7 +102,7 @@ canvas#hm{display:block;width:100%;height:100%;cursor:crosshair}
 textarea{width:100%;min-height:60px;font-family:var(--mono);font-size:12px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:5px;padding:6px;word-break:break-all}
 .note{font-size:12px;color:var(--muted);line-height:1.6}
 .note p{margin:0 0 6px}
-.tabs{display:flex;gap:4px;margin-bottom:12px;border-bottom:1px solid var(--line);overflow-x:auto}
+.tabs{display:flex;gap:4px;overflow-x:auto}
 .tabs button{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;padding:8px 14px;font-weight:700;color:var(--muted);white-space:nowrap}
 .tabs button[aria-selected="true"]{color:var(--fg);border-bottom-color:var(--accent)}
 .phwrap{position:relative;aspect-ratio:4/3;max-width:100%}
@@ -107,6 +110,8 @@ canvas#ph{display:block;width:100%;height:100%}
 .slrow{display:grid;grid-template-columns:minmax(0,1fr) 6.5em;gap:8px;align-items:center}
 .slrow input[type=range]{accent-color:var(--accent);padding:0;border:0;background:none}
 .slnote:empty{display:none}
+.lrow{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.rst{padding:0 6px;font-size:12px;line-height:18px;color:var(--muted)}
 .stackf{display:flex;flex-direction:column;gap:10px}
 .flab{font-size:12px;color:var(--muted)}
 .seg{display:flex;flex-wrap:wrap;gap:4px}
@@ -129,28 +134,38 @@ canvas#ph{display:block;width:100%;height:100%}
 </style>
 
 <header>
-  <div class="hd">
-    <h1>三重路口碰撞模擬</h1>
-    <div class="row">
-      <button id="copy" class="primary">複製分享連結</button>
-      <button id="about" aria-haspopup="dialog">ⓘ 關於</button>
-    </div>
-  </div>
+  <h1>三重路口碰撞模擬</h1>
   <p>光復路 × 興德路，俯視。預設值重建 2026-12-22 深夜的事故，所有幾何與車輛參數都可以改。</p>
   <p class="warn">這是運動學模型，不能判定肇事責任；預設車速取自網路上流傳、未經查證的圖卡。</p>
-  <input id="link" class="linkbox" readonly hidden aria-label="分享連結">
-  <p class="hint" id="sharemsg" role="status"></p>
 </header>
 
-<nav class="tabs" role="tablist" aria-label="分頁">
-  <button type="button" role="tab" id="tab_demo" aria-controls="pane_demo" aria-selected="true">情境演示</button>
-  <button type="button" role="tab" id="tab_crash" aria-controls="pane_crash" aria-selected="false" tabindex="-1">就是要撞</button>
-  <button type="button" role="tab" id="tab_set" aria-controls="pane_set" aria-selected="false" tabindex="-1">設定</button>
-</nav>
+<div class="bar">
+  <nav class="tabs" role="tablist" aria-label="分頁">
+    <button type="button" role="tab" id="tab_demo" aria-controls="pane_demo" aria-selected="true">情境演示</button>
+    <button type="button" role="tab" id="tab_crash" aria-controls="pane_crash" aria-selected="false" tabindex="-1">就是要撞</button>
+    <button type="button" role="tab" id="tab_set" aria-controls="pane_set" aria-selected="false" tabindex="-1">設定</button>
+  </nav>
+  <div class="row acts">
+    <span class="hint" id="sharemsg" role="status"></span>
+    <button id="copy" class="primary">複製分享連結</button>
+    <button id="about" aria-haspopup="dialog">ⓘ 關於</button>
+  </div>
+  <input id="link" class="linkbox" readonly hidden aria-label="分享連結">
+</div>
 
 <div class="app">
   <div class="col">
     <div class="col" role="tabpanel" id="pane_demo" aria-labelledby="tab_demo">
+      <div class="card">
+        <div class="timeline">
+          <button id="play" class="primary" aria-label="播放">▶ 播放</button>
+          <select id="rate" aria-label="播放速度"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option></select>
+          <div style="min-width:0"><input type="range" id="t" min="0" max="1" step="0.001" value="0" aria-label="時間"><div class="tmarks" id="tmarks"></div></div>
+          <span class="tnow" id="tnow">t = 0.000 s</span>
+        </div>
+        <div class="tlist" id="tlist"></div>
+        <p class="hint">t = 0 是機車不反應時車頭進入路口的時刻。拖曳時間軸可以逐格看。</p>
+      </div>
       <div id="slot_demo">
       <div class="mapwrap" id="mapwrap">
         <canvas id="map" aria-label="路口俯視圖"></canvas>
@@ -169,16 +184,6 @@ canvas#ph{display:block;width:100%;height:100%}
       </div>
       </div>
 
-      <div class="card">
-        <div class="timeline">
-          <button id="play" class="primary" aria-label="播放">▶ 播放</button>
-          <select id="rate" aria-label="播放速度"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option></select>
-          <div style="min-width:0"><input type="range" id="t" min="0" max="1" step="0.001" value="0" aria-label="時間"><div class="tmarks" id="tmarks"></div></div>
-          <span class="tnow" id="tnow">t = 0.000 s</span>
-        </div>
-        <div class="tlist" id="tlist"></div>
-        <p class="hint">t = 0 是機車不反應時車頭進入路口的時刻。拖曳時間軸可以逐格看。</p>
-      </div>
 
       <div class="card" id="result"></div>
 
@@ -263,7 +268,7 @@ canvas#ph{display:block;width:100%;height:100%}
 
   <div class="col">
     <div class="card dtcard">
-      <label for="dt_n" class="dthead">到達路口時間差</label>
+      <div class="lrow"><label for="dt_n" class="dthead">到達路口時間差</label><button type="button" class="rst" id="dt_rst" title="還原預設" aria-label="時間差還原預設">↺</button></div>
       <div class="dtrow">
         <input type="range" id="dt_r" min="-3" max="3" step="0.01" aria-label="到達路口時間差滑桿">
         <input type="number" id="dt_n" step="0.01" inputmode="decimal">
@@ -1113,7 +1118,12 @@ async function solveAny(base,xId,yId,X,Y,opt,tick,exec=localExec,par=1){
 }
 
 // ---------- 參數表單：數值一律「滑桿＋數字框」，上下界在「設定」分頁調整 ----------
-// 數字框可以輸入滑桿範圍外的值，滑桿停在端點
+// 數字框可以輸入滑桿範圍外的值，滑桿停在端點；和預設值不同時標籤旁出現還原鈕
+function rstBtn(label,onReset){
+  const b=document.createElement("button");b.type="button";b.className="rst";b.textContent="↺";b.title="還原預設";b.setAttribute("aria-label",`${label}還原預設`);
+  b.addEventListener("click",onReset);return b;
+}
+function lrow(lab,btn){const d=document.createElement("div");d.className="lrow";d.append(lab,btn);return d;}
 function slider(id,host){
   const p=P(id), [lo,hi]=lim(id), wrap=document.createElement("div");wrap.className="f sl";wrap.dataset.id=id;
   const lab=document.createElement("label");lab.htmlFor="in_"+id;lab.textContent=`${p.short||p.label}${p.unit?`（${p.unit}）`:""}`;
@@ -1125,11 +1135,13 @@ function slider(id,host){
     if(!isFinite(v)) return; if(p.int) v=Math.round(v);
     setP(S,id,v); if(src!==r) r.value=v; if(src!==n) n.value=v;
     for(const el of document.querySelectorAll(".sl")) el.querySelector(".slnote").textContent=sliderNote(el.dataset.id);
+    rst.hidden=v===getP(DEFAULT,id);
     changed();
   };
+  const rst=rstBtn(p.label,()=>set(getP(DEFAULT,id)));rst.hidden=getP(S,id)===getP(DEFAULT,id);
   r.addEventListener("input",()=>set(Number(r.value),r));
   n.addEventListener("input",()=>set(Number(n.value),n));
-  row.append(r,n);wrap.append(lab,row,note);host.appendChild(wrap);
+  row.append(r,n);wrap.append(lrow(lab,rst),row,note);host.appendChild(wrap);
 }
 // 橫向位置換算成車道：車道 1 是最內側
 function laneOf(v,w,n){return Math.min(n,Math.max(1,Math.floor(v.pos/w)+1));}
@@ -1148,7 +1160,8 @@ function seg(k,f,label,opts,host){
     b.addEventListener("click",()=>{S[k][f]=v;buildVeh(k);changed();});
     g.appendChild(b);
   }
-  wrap.append(lab,g);host.appendChild(wrap);
+  const rst=rstBtn(label,()=>{S[k][f]=DEFAULT[k][f];buildVeh(k);changed();});rst.hidden=S[k][f]===DEFAULT[k][f];
+  wrap.append(lrow(lab,rst),g);host.appendChild(wrap);
 }
 function buildVeh(k){
   const host=document.getElementById(k==="m"?"pm":"pp"), q=S[k];host.innerHTML="";
@@ -1201,11 +1214,13 @@ function limChanged(id){
 function syncDt(){
   const [lo,hi]=lim("dt");
   for(const id of ["dt_r","dt_n"]){const el=document.getElementById(id);el.value=S.dt;if(id==="dt_r"){el.min=lo;el.max=hi;}}
+  document.getElementById("dt_rst").hidden=S.dt===DEFAULT.dt;
 }
 for(const id of ["dt_r","dt_n"]) document.getElementById(id).addEventListener("input",e=>{
   const v=Number(e.target.value); if(!isFinite(v)) return;
-  S.dt=v; document.getElementById(id==="dt_r"?"dt_n":"dt_r").value=v; changed();
+  S.dt=v; document.getElementById(id==="dt_r"?"dt_n":"dt_r").value=v; document.getElementById("dt_rst").hidden=v===DEFAULT.dt; changed();
 });
+document.getElementById("dt_rst").addEventListener("click",()=>{S.dt=DEFAULT.dt;syncDt();changed();});
 function buildAll(){syncDt();buildVeh("m");buildVeh("p");buildRoad();buildOcc();buildLim();}
 
 // ---------- 分享連結：# 後面是場地、情境與滑桿上下界（base64url） ----------
@@ -1366,7 +1381,31 @@ function render(){
 }
 
 let pending=0;
-function changed(){cancelAnimationFrame(pending);pending=requestAnimationFrame(()=>{R=analyze(S);PH=null;render();crashChanged();});}
+function changed(){record();cancelAnimationFrame(pending);pending=requestAnimationFrame(()=>{R=analyze(S);PH=null;render();crashChanged();});}
+
+// ---------- 復原／重做：Ctrl+Z、Ctrl+Shift+Z／Ctrl+Y ----------
+// 0.6 秒內連續的變更（拖曳滑桿、拖頂點）併成一步
+const HIST={cur:null,undo:[],redo:[],t:0};
+function record(){
+  const j=JSON.stringify(S), now=performance.now();
+  if(HIST.cur===null||j===HIST.cur){HIST.cur=j;return;}
+  if(now-HIST.t>600){HIST.undo.push(HIST.cur);if(HIST.undo.length>200) HIST.undo.shift();}
+  HIST.redo=[];HIST.cur=j;HIST.t=now;
+}
+function restore(j){
+  const limDiff=JSON.stringify(S.lim)!==JSON.stringify(JSON.parse(j).lim);
+  S=JSON.parse(j);HIST.cur=j;HIST.t=0;buildOcc();
+  if(limDiff){buildLim();limChanged(null);}else{buildAll();changed();}
+}
+function step(from,to){record();if(!from.length) return;to.push(HIST.cur);restore(from.pop());}
+document.addEventListener("keydown",e=>{
+  if(!(e.ctrlKey||e.metaKey)||e.altKey||e.target.tagName==="TEXTAREA") return;
+  const k=e.key.toLowerCase();
+  if(k==="z"&&!e.shiftKey) step(HIST.undo,HIST.redo);
+  else if(k==="z"||k==="y") step(HIST.redo,HIST.undo);
+  else return;
+  e.preventDefault();
+});
 
 // ---------- 播放 ----------
 let playing=false,last=0;
@@ -1419,7 +1458,6 @@ document.getElementById("occedit").onclick=e=>{editOcc=!editOcc;e.target.textCon
 document.getElementById("occadd").onclick=()=>{const c=[view.cx,view.cy];S.occ.push({name:`遮蔽物 ${S.occ.length+1}`,on:true,pts:[[c[0]-2,c[1]-2],[c[0]+2,c[1]-2],[c[0]+2,c[1]+2],[c[0]-2,c[1]+2]]});buildOcc();if(!editOcc)document.getElementById("occedit").click();changed();};
 document.getElementById("occreset").onclick=()=>{S.occ=clone(DEFAULT.occ);buildOcc();changed();};
 document.getElementById("reset").onclick=()=>{
-  if(!confirm("會把情境、道路、遮蔽物和滑桿上下界全部還原成事故預設，無法復原。確定嗎？")) return;
   S=clone(DEFAULT);buildAll();fit();changed();
 };
 document.getElementById("about").onclick=()=>document.getElementById("aboutdlg").showModal();
@@ -1888,6 +1926,7 @@ for(const t of TABS){const b=document.getElementById("tab_"+t);
 // ---------- 啟動 ----------
 buildAll();
 try{if(location.hash.length>1) adopt(decode(location.hash.slice(1)));}catch{}
+HIST.cur=JSON.stringify(S);
 R=analyze(S);
 let fitted=false;
 new ResizeObserver(()=>{resize();if(!fitted&&cv.width){fit();fitted=true;draw();}}).observe(document.getElementById("mapwrap"));
