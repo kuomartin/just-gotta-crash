@@ -17,7 +17,8 @@ const q=(xs,p)=>{if(!xs.length) return 0;const s=xs.slice().sort((a,b)=>a-b);ret
    const s=clone(DEFAULT);s.dt=rnd(-0.8,0.8);s.m.v=rnd(15,110);s.p.v=rnd(20,130);s.B.theta=rnd(30,150);
    for(const k of ["m","p"]){const v=s[k];v.trig=pick(["none","time","sight","sight"]);v.act=pick(["brake","brake","accel"]);
      v.delay=rnd(0,2);v.tt=rnd(-3,0.5);v.dec=rnd(1,9);v.acc=rnd(0.5,6);v.off=rnd(-1,1);}
-   if(rnd(0,1)<0.3) s.occ[1].on=true;
+   // 第二個遮蔽物：讓兩個遮蔽物之間出現短暫的可視窗
+   if(rnd(0,1)<0.3) s.occ.push({name:"測試遮蔽物",on:true,pts:[[6.8,37],[8.8,37],[8.8,48],[6.8,48]]});
    let t=performance.now();const A=O.simulate(s);tOld+=performance.now()-t;
    t=performance.now();const B=N.analyze(s);tNew+=performance.now()-t;
    n++;if(B.contact!==null) hits++;if(isFinite(B.V.m.tr)&&isFinite(B.V.p.tr)) both++;
