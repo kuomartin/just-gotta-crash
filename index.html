@@ -463,7 +463,101 @@ function breaks(V,t0,t1){
 
 // 看到對方的時刻：只有視線掃過遮蔽物頂點、或眼睛與車角越過遮蔽物邊線時，可視狀態才會改變。
 // 這些條件對兩車位置是雙線性的，沿時間是不超過 4 次的多項式；相鄰兩根之間取中點判斷即可
+// ---------- 看到對方的快速路徑：可視區域在 (a,b) 平面上是固定的，整張圖共用 ----------
+// a = 觀察者車頭位置、b = 對方車頭位置。可視狀態只會在三種曲線上改變：視線掃過遮蔽物頂點（對 a、b 雙線性）、
+// 眼睛越過遮蔽物邊線（a 為常數）、車角越過遮蔽物邊線（b 為常數）。先把這些曲線互相切段，標出真正是可視區域
+// 邊界的弧段；之後兩車都定速時，軌跡是直線，看到的時刻就是直線第一次碰到這些弧段的時刻，每個時間差只要解二次式。
+// 同一組幾何被要求第二次才建表，座標軸是幾何參數時每次幾何都不同，自然不會建表，直接走一般算法
+const SEE_BOX=[-3000,200], SEE_ARCS=new Map(), SEE_SEEN=new Map();
+let SEE_FAST=true;
+function seeKey(vi,vj,occ){
+  return [vi.C[0],vi.C[1],vi.dir[0],vi.dir[1],vi.eye,vj.C[0],vj.C[1],vj.dir[0],vj.dir[1],vj.L,vj.W].join()+"|"+occ.map(o=>o.on?o.pts.join():"").join("|");
+}
+function visArcs(vi,vj,occ){
+  const E0=sub(vi.C,mul(vi.dir,vi.eye)), offs=rectAt(vj,0).map(c=>sub(c,vj.C)), cs=[];
+  for(const o of occ){ if(!o.on) continue; const Q=o.pts;
+    for(let i=0;i<Q.length;i++){
+      const d=sub(Q[(i+1)%Q.length],Q[i]), de=cross(d,vi.dir), dc=cross(d,vj.dir);
+      if(Math.abs(de)>1e-12) cs.push({t:"a",v:cross(d,sub(Q[i],E0))/de});
+      if(Math.abs(dc)>1e-12) for(const off of offs) cs.push({t:"b",v:cross(d,sub(Q[i],add(vj.C,off)))/dc});
+    }
+    for(const off of offs) for(const V of Q){
+      const f=(a,b)=>{const e=add(E0,mul(vi.dir,a)),c=add(add(vj.C,off),mul(vj.dir,b));return cross(sub(c,e),sub(V,e));};
+      const f00=f(0,0),f10=f(1,0),f01=f(0,1),f11=f(1,1), c={t:"f",A:f00,B:f10-f00,G:f01-f00,D:f11-f10-f01+f00};
+      // G、D 都是 0 時，曲線退化成 a 為常數的直線
+      if(Math.abs(c.G)<1e-12&&Math.abs(c.D)<1e-12){if(Math.abs(c.B)>1e-12) cs.push({t:"a",v:-c.A/c.B});} else cs.push(c);
+    }
+  }
+  // 每條曲線的參數：「f」與「b」用 a，「a」用 b
+  const [L,U]=SEE_BOX, bOf=(c,a)=>-(c.A+c.B*a)/(c.G+c.D*a);
+  const pt=(c,s)=>c.t==="a"?[c.v,s]:c.t==="b"?[s,c.v]:[s,bOf(c,s)];
+  const cut=cs.map(c=>{const p=[L,U];if(c.t==="f"&&Math.abs(c.D)>1e-12) p.push(-c.G/c.D);return p;});
+  const inBox=v=>v>=L&&v<=U;
+  for(let i=0;i<cs.length;i++) for(let j=i+1;j<cs.length;j++){
+    const c1=cs[i],c2=cs[j], add2=(si,sj)=>{cut[i].push(si);cut[j].push(sj);};
+    if(c1.t==="f"&&c2.t==="f"){
+      for(const a of roots([c2.A*c1.G-c2.G*c1.A,c2.A*c1.D+c2.B*c1.G-c2.G*c1.B-c2.D*c1.A,c2.B*c1.D-c2.D*c1.B],L,U)) add2(a,a);
+    }else if(c1.t==="f"||c2.t==="f"){
+      const [f,g,fi]=c1.t==="f"?[c1,c2,0]:[c2,c1,1];
+      let sf,sg;
+      if(g.t==="a"){sf=g.v;sg=bOf(f,g.v);} else {const den=f.B+f.D*g.v;if(Math.abs(den)<1e-15) continue;sf=-(f.A+f.G*g.v)/den;sg=sf;}
+      if(!isFinite(sf)||!isFinite(sg)) continue;
+      fi===0?add2(sf,sg):add2(sg,sf);
+    }else if(c1.t!==c2.t){
+      const [av,bv]=c1.t==="a"?[c1.v,c2.v]:[c2.v,c1.v];
+      c1.t==="a"?add2(bv,av):add2(av,bv);
+    }
+  }
+  // 每一小段取中點，兩側可視狀態不同才是可視區域的邊界
+  const arcs=[], eps=1e-5;
+  cs.forEach((c,i)=>{
+    const p=[...new Set(cut[i].filter(inBox))].sort((x,y)=>x-y);
+    for(let k=0;k+1<p.length;k++){
+      const s0=p[k],s1=p[k+1]; if(s1-s0<1e-9) continue;
+      const sm=(s0+s1)/2, P0=pt(c,sm), h=Math.min(1e-3,(s1-s0)/4), Pa=pt(c,sm-h), Pb=pt(c,sm+h);
+      if(!P0.every(isFinite)||!Pa.every(isFinite)||!Pb.every(isFinite)) continue;
+      const tx=Pb[0]-Pa[0], ty=Pb[1]-Pa[1], tn=Math.hypot(tx,ty); if(!(tn>0)) continue;
+      const n=[-ty/tn,tx/tn];
+      const A=!!seesPos(vi,P0[0]+eps*n[0],vj,P0[1]+eps*n[1],occ), B=!!seesPos(vi,P0[0]-eps*n[0],vj,P0[1]-eps*n[1],occ);
+      if(A!==B) arcs.push({c,s0,s1});
+    }
+  });
+  return arcs;
+}
+function arcsFor(vi,vj,occ){
+  const key=seeKey(vi,vj,occ);
+  if(SEE_ARCS.has(key)) return SEE_ARCS.get(key);
+  const n=(SEE_SEEN.get(key)||0)+1;
+  if(SEE_SEEN.size>2000) SEE_SEEN.clear();
+  SEE_SEEN.set(key,n);
+  if(n<2) return null;
+  if(SEE_ARCS.size>16) SEE_ARCS.clear();
+  const arcs=visArcs(vi,vj,occ);SEE_ARCS.set(key,arcs);return arcs;
+}
+// 兩車都定速：a(t)、b(t) 都是一次式，與雙線性曲線相交是二次式
+function fastSee(vi,vj,arcs,occ,t0,t1){
+  if(sees(vi,vj,t0,occ)) return t0;
+  const ka=vi.v0, ca=-vi.v0*vi.T, kb=vj.v0, cb=-vj.v0*vj.T;
+  let best=Infinity;
+  for(const {c,s0,s1} of arcs){
+    if(c.t==="a"){const t=(c.v-ca)/ka;if(t>=t0&&t<best&&t<=t1){const s=kb*t+cb;if(s>=s0&&s<=s1) best=t;}}
+    else if(c.t==="b"){const t=(c.v-cb)/kb;if(t>=t0&&t<best&&t<=t1){const s=ka*t+ca;if(s>=s0&&s<=s1) best=t;}}
+    else{
+      // 二次公式直接解，不建陣列；退化判斷與 roots() 相同
+      const q0=c.A+c.B*ca+c.G*cb+c.D*ca*cb, q1=c.B*ka+c.G*kb+c.D*(ca*kb+ka*cb), q2=c.D*ka*kb, sc=Math.max(Math.abs(q0),Math.abs(q1),Math.abs(q2)), hi=Math.min(t1,best);
+      const tryT=t=>{if(t>=t0&&t<=hi&&t<best){const s=ka*t+ca;if(s>=s0&&s<=s1) best=t;}};
+      if(!(sc>0)) continue;
+      if(Math.abs(q2)<=1e-12*sc){if(Math.abs(q1)>1e-12*sc) tryT(-q0/q1);continue;}
+      const D=q1*q1-4*q2*q0; if(D<0) continue;
+      const q=-(q1+(q1<0?-1:1)*Math.sqrt(D))/2;
+      if(q===0) tryT(0); else {tryT(q/q2);tryT(q0/q);}
+    }
+  }
+  return best<Infinity?best:null;
+}
 function firstSee(vi,vj,occ,t0,t1){
+  // 兩車都還沒反應（都定速）時走快速路徑；有一方已經反應或在固定時刻反應時，走下面的一般算法
+  if(SEE_FAST&&!isFinite(vi.tr)&&!isFinite(vj.tr)){const arcs=arcsFor(vi,vj,occ);if(arcs) return fastSee(vi,vj,arcs,occ,t0,t1);}
   if(sees(vi,vj,t0,occ)) return t0;
   const Pi=upieces(vi), Pj=upieces(vj), cuts=breaks([vi,vj],t0,t1);
   const vline=(base,dir,u)=>[padd([base[0]],pscale(u,dir[0])),padd([base[1]],pscale(u,dir[1]))];
