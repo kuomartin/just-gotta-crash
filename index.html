@@ -24,7 +24,13 @@
 [hidden]{display:none!important}
 body{background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:14px;line-height:1.5;
   padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:16px 32px}
-header{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;margin-bottom:12px}
+header{display:flex;flex-direction:column;gap:4px;margin-bottom:12px}
+.hd{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px}
+header p.warn{color:var(--fg)}
+footer{margin-top:16px;font-size:12px;color:var(--muted)}
+dialog{background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:16px;width:min(640px,calc(100% - 32px));max-height:calc(100% - 32px)}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+dialog .note p{margin:0 0 8px}
 h1{font-size:20px;margin:0;text-wrap:balance;letter-spacing:.02em}
 header p{margin:0;color:var(--muted);font-size:13px}
 .app{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:16px;align-items:start}
@@ -122,8 +128,17 @@ canvas#ph{display:block;width:100%;height:100%}
 </style>
 
 <header>
-  <h1>三重路口碰撞模擬</h1>
+  <div class="hd">
+    <h1>三重路口碰撞模擬</h1>
+    <div class="row">
+      <button id="copy" class="primary">複製分享連結</button>
+      <button id="about" aria-haspopup="dialog">ⓘ 關於</button>
+    </div>
+  </div>
   <p>光復路 × 興德路，俯視。預設值重建 2026-12-22 深夜的事故，所有幾何與車輛參數都可以改。</p>
+  <p class="warn">這是運動學模型，不能判定肇事責任；預設車速取自網路上流傳、未經查證的圖卡。</p>
+  <input id="link" class="linkbox" readonly hidden aria-label="分享連結">
+  <p class="hint" id="sharemsg" role="status"></p>
 </header>
 
 <nav class="tabs" role="tablist" aria-label="分頁">
@@ -267,26 +282,21 @@ canvas#ph{display:block;width:100%;height:100%}
       <summary><span class="sw" style="background:var(--police)"></span>警車</summary>
       <div class="body"><div class="stackf" id="pp"></div></div>
     </details>
-    <details>
-      <summary>分享</summary>
-      <div class="body">
-        <p class="hint">分享連結包含場地、情境與滑桿上下界，打開就是同一組設定。</p>
-        <input id="link" class="linkbox" readonly aria-label="分享連結">
-        <div class="row">
-          <button id="copy">複製分享連結</button>
-          <button id="reset">全部還原為事故預設</button>
-        </div>
-        <p class="hint" id="sharemsg"></p>
-      </div>
-    </details>
-    <div class="card note">
-      <p><b>這是什麼：</b>在這組假設下兩車能不能錯開的運動學模型。它不能判定肇事責任。</p>
-      <p><b>預設值來源：</b>路口、號誌與受損位置取自新聞報導；車速 67.8／87.4 km/h 取自網路上流傳的事故分析圖卡，未經查證；兩車都在最內側車道、都沒有減速，是傳聞說法；時間差 −0.06 s 是依新聞所述的車損反推的：機車車頭撞上警車左側前後車門，接觸點約在警車車頭後 2.5 m（時間差在 −0.14～0.04 s 之間都是機車撞警車左側）；行向、車道位置、遮蔽物輪廓是從空照圖推估的。</p>
-      <p><b>判定方法：</b>不做逐步模擬。兩車只改速度、不改方向，所以外框是否重疊只看兩車車頭位置，會重疊的位置組合是一個固定的凸多邊形（相平面圖上的紅色區域）。每台車用「車頭到達某個位置的時刻」描述，定速、煞車、加速都有公式；會撞的條件是「警車到達時刻 − 機車到達時刻」在這個多邊形上的最小值 ≤ 0 ≤ 最大值，極值只會出現在多邊形的頂點，或某條邊上兩車速度比等於邊斜率的點。看到對方的時刻是「視線掃過遮蔽物角點」那條方程式的根。「情境演示」把一組解依時間畫出來；「就是要撞」沿每一列直接求出邊界；「設定」調整道路、遮蔽物與滑桿上下界。</p>
-      <p>底圖：內政部國土測繪中心 2024 正射影像（政府資料開放授權）。道路：© OpenStreetMap 貢獻者。</p>
-    </div>
+    <button id="reset">全部還原為事故預設</button>
   </div>
 </div>
+
+<footer>底圖：內政部國土測繪中心 2024 正射影像（政府資料開放授權）。道路：© OpenStreetMap 貢獻者。</footer>
+
+<dialog id="aboutdlg" aria-labelledby="about_h">
+  <div class="stack note">
+    <h2 id="about_h">關於</h2>
+    <p><b>這是什麼：</b>在這組假設下兩車能不能錯開的運動學模型。它不能判定肇事責任。</p>
+    <p><b>預設值來源：</b>路口、號誌與受損位置取自新聞報導；車速 67.8／87.4 km/h 取自網路上流傳的事故分析圖卡，未經查證；兩車都在最內側車道、都沒有減速，是傳聞說法；時間差 −0.06 s 是依新聞所述的車損反推的：機車車頭撞上警車左側前後車門，接觸點約在警車車頭後 2.5 m（時間差在 −0.14～0.04 s 之間都是機車撞警車左側）；行向、車道位置、遮蔽物輪廓是從空照圖推估的。</p>
+    <p><b>判定方法：</b>不做逐步模擬。兩車只改速度、不改方向，所以外框是否重疊只看兩車車頭位置，會重疊的位置組合是一個固定的凸多邊形（相平面圖上的紅色區域）。每台車用「車頭到達某個位置的時刻」描述，定速、煞車、加速都有公式；會撞的條件是「警車到達時刻 − 機車到達時刻」在這個多邊形上的最小值 ≤ 0 ≤ 最大值，極值只會出現在多邊形的頂點，或某條邊上兩車速度比等於邊斜率的點。看到對方的時刻是「視線掃過遮蔽物角點」那條方程式的根。「情境演示」把一組解依時間畫出來；「就是要撞」沿每一列直接求出邊界；「設定」調整道路、遮蔽物與滑桿上下界。</p>
+    <form method="dialog" class="row"><button>關閉</button></form>
+  </div>
+</dialog>
 
 <script>
 "use strict";
@@ -1064,10 +1074,14 @@ function fit(){const r=cv.getBoundingClientRect();view.s=Math.max(3,Math.min(r.w
 document.getElementById("occedit").onclick=e=>{editOcc=!editOcc;e.target.textContent=editOcc?"完成編輯":"編輯頂點";e.target.classList.toggle("primary",editOcc);draw();};
 document.getElementById("occadd").onclick=()=>{const c=[view.cx,view.cy];S.occ.push({name:`遮蔽物 ${S.occ.length+1}`,on:true,pts:[[c[0]-2,c[1]-2],[c[0]+2,c[1]-2],[c[0]+2,c[1]+2],[c[0]-2,c[1]+2]]});buildOcc();if(!editOcc)document.getElementById("occedit").click();changed();};
 document.getElementById("occreset").onclick=()=>{S.occ=clone(DEFAULT.occ);buildOcc();changed();};
-document.getElementById("reset").onclick=()=>{S=clone(DEFAULT);buildAll();fit();changed();document.getElementById("sharemsg").textContent="已還原為事故預設。";};
+document.getElementById("reset").onclick=()=>{
+  if(!confirm("會把情境、道路、遮蔽物和滑桿上下界全部還原成事故預設，無法復原。確定嗎？")) return;
+  S=clone(DEFAULT);buildAll();fit();changed();
+};
+document.getElementById("about").onclick=()=>document.getElementById("aboutdlg").showModal();
 document.getElementById("copy").onclick=async()=>{const el=document.getElementById("link"), msg=document.getElementById("sharemsg");
   try{await navigator.clipboard.writeText(el.value);msg.textContent="已複製分享連結。";}
-  catch{el.focus();el.select();msg.textContent="無法直接複製，已選取連結，請手動複製。";}};
+  catch{el.hidden=false;el.focus();el.select();msg.textContent="無法直接複製，已選取連結，請手動複製。";}};
 document.getElementById("limreset").onclick=()=>{S.lim={};buildLim();limChanged(null);};
 // ---------- 相平面：橫軸機車車頭位置 a、縱軸警車車頭位置 b ----------
 const pcv=document.getElementById("ph"), pctx=pcv.getContext("2d"), PMARG={l:48,r:12,t:12,b:36};
