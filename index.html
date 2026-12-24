@@ -212,6 +212,7 @@ canvas#ph{display:block;width:100%;height:100%}
           <div class="f"><label for="hres">精細度</label><select id="hres"><option value="60">低</option><option value="120" selected>中</option><option value="240">高</option></select></div>
         </div>
         <p class="hint" id="hmsg"></p>
+        <p class="hint" id="hbest" hidden>有車輛的反應動作設為「最有利」：圖上「不會撞」表示三種反應中至少有一種避得開。這是可避免性的上限，不是建議。</p>
         <div class="hmwrap"><canvas id="hm" aria-label="碰撞區域圖"></canvas></div>
         <div class="tlist" id="hlegend"></div>
         <div id="hnever"></div>
@@ -727,7 +728,28 @@ function closest(m,p,M,t0,t1){
 }
 
 // ---------- 單一情境 ----------
+// 最有利的反應：不反應、煞車、加速三種各算一次，只要有一種不會撞就算避得開，所以取最小的餘裕。
+// 這是可避免性的上限：騎士當下不知道對方何時到，不可能預先選中最好的動作
+const ACT_LABEL={none:"不反應",brake:"煞車",accel:"加速"};
+const isBest=v=>v.act==="best"&&v.trig!=="none", hasBest=s=>isBest(s.m)||isBest(s.p);
+function variants(s){
+  let out=[{s,pick:{}}];
+  for(const k of ["m","p"]) if(isBest(s[k])) out=out.flatMap(({s:x,pick})=>["none","brake","accel"].map(a=>{
+    const y=clone(x);if(a==="none"){y[k].trig="none";y[k].act="brake";} else y[k].act=a;return {s:y,pick:{...pick,[k]:a}};}));
+  return out;
+}
+// 依 key 取最小值的那個變體
+function bestOf(s,f,key){
+  let best=null;for(const v of variants(s)){const o=f(v.s);if(!best||o[key]<best.o[key]) best={o,pick:v.pick};}
+  best.o.pick=best.pick;return best.o;
+}
 function analyze(s){
+  if(!hasBest(s)) return analyze1(s);
+  const v=bestOf(s,outcome1,"h"), y=clone(s);
+  for(const k in v.pick){if(v.pick[k]==="none"){y[k].trig="none";y[k].act="brake";} else y[k].act=v.pick[k];}
+  return {...analyze1(y),pick:v.pick};
+}
+function analyze1(s){
   const G=geometry(s);
   const m=mkVeh(s.m,G.dB,G.C,0,G.uEm), p=mkVeh(s.p,G.dA,G.C,s.dt,G.uEp), V={m,p};
   const tStart=Math.min(m.T,p.T)-4.5;
@@ -791,6 +813,12 @@ function tag(w,G,m,p){
 }
 // 餘裕 h = min(max Ψ, −min Ψ)（秒），h ≥ 0 會撞；why 是決定這個極值的接觸方式
 function outcome(s,withType){
+  if(!hasBest(s)) return outcome1(s,withType);
+  const o=bestOf(s,outcome1,"h");
+  if(withType&&o.h>=0){const y=clone(s);for(const k in o.pick){if(o.pick[k]==="none"){y[k].trig="none";y[k].act="brake";} else y[k].act=o.pick[k];}o.type=outcome1(y,true).type;}
+  return o;
+}
+function outcome1(s,withType){
   const G=geometry(s), m=mkVeh(s.m,G.dB,G.C,0,G.uEm), p=mkVeh(s.p,G.dA,G.C,s.dt,G.uEp), V={m,p};
   const t0=Math.min(m.T,p.T)-4.5, t1=Math.max(m.T,p.T)+2.5;
   for(const k of ["m","p"]) if(s[k].trig==="time") V[k].tr=s[k].tt+s[k].delay;
@@ -802,7 +830,7 @@ function outcome(s,withType){
   return {h,why:tag(r.hi<-r.lo?r.hiWhy:r.loWhy,G,m,p),type};
 }
 // 警車不反應、機車反應時刻不隨時間差改變時，Ψ(dt) = Ψ₀ + dt，會撞區間 = [−max Ψ₀, −min Ψ₀]
-const shiftable=(s,id)=>id==="dt"&&s.p.trig==="none"&&s.m.trig!=="sight";
+const shiftable=(s,id)=>id==="dt"&&s.p.trig==="none"&&s.m.trig!=="sight"&&!hasBest(s);
 // 黃金分割找 [a,b] 內 h 的最大值
 function peak(h,a,b){
   for(let k=0;k<40;k++){const c=b-(b-a)*0.618,d=a+(b-a)*0.618;if(h(c)<h(d)) a=c; else b=d;}
@@ -878,7 +906,8 @@ function reach(K,sm,sp){
   }
   return {r:Math.min(REACH_CAP,r),who};
 }
-function phiAt(s){
+function phiAt(s){return hasBest(s)?bestOf(s,phiAt1,"phi"):phiAt1(s);}
+function phiAt1(s){
   const G=geometry(s), m=mkVeh(s.m,G.dB,G.C,0,G.uEm), p=mkVeh(s.p,G.dA,G.C,s.dt,G.uEp), V={m,p};
   const t0=Math.min(m.T,p.T)-4.5, t1=Math.max(m.T,p.T)+2.5;
   for(const k of ["m","p"]) if(s[k].trig==="time") V[k].tr=s[k].tt+s[k].delay;
@@ -888,7 +917,7 @@ function phiAt(s){
   return {phi,h,r:rs.r,who:rs.who,why:rg.hi<-rg.lo?rg.hiWhy:rg.loWhy,G,m,p};
 }
 // 時間差只造成平移時（警車不反應、機車反應時刻固定），會撞的時間差區間是 [−max Ψ₀, −min Ψ₀]，不必搜尋
-const shiftAny=s=>s.p.trig==="none"&&s.m.trig!=="sight";
+const shiftAny=s=>s.p.trig==="none"&&s.m.trig!=="sight"&&!hasBest(s);
 // Φ = max over dt of φ，連同最危險時間差 dt*。時間差範圍自動決定：
 // 從兩車都不反應時會撞的區間往外 2 s 開始，邊緣仍可能會撞就繼續往外延伸，上限 ±30 s
 function globalPhi(base){
@@ -975,7 +1004,8 @@ function traceCurve(F,p0,dt0,dir0,opt,visited,id){
       if(Math.abs(Lp.Phi)/Math.sqrt(g2)<opt.tol){ok=true;break;}
     }
     const turn=prevT?Math.acos(Math.max(-1,Math.min(1,((q[0]-p[0])*prevT[0]+(q[1]-p[1])*prevT[1])/(Math.hypot(q[0]-p[0],q[1]-p[1])||1)))):0;
-    if(!ok||turn>opt.maxTurn){h/=2;if(h<opt.hMin){stall++;if(stall>2) break;h=opt.hMin;} continue;}
+    // 轉角太大就縮小步長；縮到最小步長、而且已經修正回邊界上，表示這裡是真正的轉角（例如反應開始起作用處），照樣走過去
+    if(!ok||(turn>opt.maxTurn&&h>opt.hMin)){h/=2;if(h<opt.hMin){if(!ok){stall++;if(stall>2) break;}h=opt.hMin;} continue;}
     stall=0;
     // 定期全面檢查最危險時間差是否換了位置
     if(n%opt.globalEvery===0&&inBox(q[0],q[1])){const Gg=F.global(q[0],q[1]);if(Gg.Phi>F.local(q[0],q[1],dq).Phi+1e-4){dt=Gg.dt;continue;}}
@@ -1107,8 +1137,10 @@ function buildVeh(k){
   if(q.trig==="time") slider(k+".tt",host);
   if(q.trig!=="none"){
     slider(k+".delay",host);
-    seg(k,"act","反應動作",[["brake","煞車"],["accel","加速"]],host);
-    if(q.act==="brake") slider(k+".dec",host); else {slider(k+".acc",host);slider(k+".vmax",host);}
+    seg(k,"act","反應動作",[["brake","煞車"],["accel","加速"],["best","最有利"]],host);
+    if(q.act!=="accel") slider(k+".dec",host);
+    if(q.act!=="brake"){slider(k+".acc",host);slider(k+".vmax",host);}
+    if(q.act==="best"){const n=document.createElement("p");n.className="hint";n.textContent="不反應、煞車、加速三種都算，只要有一種不會撞就算避得開。這是可避免性的上限，不是建議：騎士當下不知道對方何時到，不可能預先選中最好的動作。";host.appendChild(n);}
   }
   slider(k+".L",host);slider(k+".W",host);slider(k+".eye",host);
 }
@@ -1274,6 +1306,7 @@ function draw(){
 // ---------- 判定面板與時間軸 ----------
 const fmt=(x,d=2)=>x===null||!isFinite(x)?"—":x.toFixed(d);
 function render(){
+  document.getElementById("hbest").hidden=!hasBest(S);
   const {V,see,contact,gap,tStart,tEnd}=R;
   const tEnd2=contact!==null?Math.min(tEnd,contact+1.0):tEnd;
   const rng=document.getElementById("t");rng.min=tStart;rng.max=tEnd2;
@@ -1291,6 +1324,7 @@ function render(){
     <div class="verdict">
       <span class="pill ${contact!==null?"hit":"miss"}">${contact!==null?"碰撞":"錯開"}</span>
       <span>${contact!==null?`t = ${fmt(contact,3)} s 接觸；${how}`:`最近距離 ${fmt(gap.d)} m（t = ${fmt(gap.t,3)} s）`}</span>
+      ${R.pick?`<span class="sub">最有利的反應：${Object.entries(R.pick).map(([k,a])=>`${k==="m"?"機車":"警車"}${ACT_LABEL[a]}`).join("、")}${contact!==null?"（三種都會撞，這是最接近避開的一種）":""}；這是可避免性的上限，不是建議</span>`:""}
     </div>
     <div class="tbl" style="margin-top:8px"><table>
       <thead><tr><th></th><th>看到對方 t</th><th>當時距交點 m</th><th>距${contact!==null?"碰撞":"最近"} s</th><th>開始反應 t</th><th>${contact!==null?"碰撞":"最近"}時車速</th></tr></thead>
