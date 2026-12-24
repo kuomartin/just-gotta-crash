@@ -1825,15 +1825,16 @@ function hoverLines(h){
   const o=analyze(w);
   return [head,impact(o).text,...avoidLine(w,o.contact!==null)];
 }
-// 反應動作設為「最有利」時，列出避得開的反應組合；任何時間差模式要範圍內每個時間差都避得開才算。
+// 反應動作設為「最有利」時，列出避得開的反應組合；任何時間差模式要範圍內每個時間差都避得開才算，標為「必定」。
 // 最有利仍會撞時，沒有任何組合避得開，不必逐一計算
 function avoidLine(w,hit){
   if(!hasBest(w)) return [];
-  if(hit) return ["沒有避得開的反應"];
-  const all=variants(w), ok=all.filter(v=>RG.mode==="any"?!(globalPhi(v.s).Phi>=0):!(outcome1(v.s).h>=0));
-  if(ok.length===all.length) return ["每種反應都避得開"];
+  const any=RG.mode==="any", must=any?"必定":"";
+  if(hit) return [`沒有${must}避得開的反應`];
+  const all=variants(w), ok=all.filter(v=>any?!(globalPhi(v.s).Phi>=0):!(outcome1(v.s).h>=0));
+  if(ok.length===all.length) return [`每種反應都${must}避得開`];
   const name=v=>Object.entries(v.pick).map(([k,a])=>`${k==="m"?"機車":"警車"}${ACT_LABEL[a]}`).join("＋");
-  return [ok.length?`避得開：${ok.map(name).join("、")}`:"沒有避得開的反應"];
+  return [ok.length?`${must}避得開：${ok.map(name).join("、")}`:`沒有${must}避得開的反應`];
 }
 // 懸浮框跟著游標；靠近右緣或下緣時翻到游標另一側，不超出圖框。滑鼠離開就隱藏；觸控裝置點一下顯示，點圖外隱藏
 const tip=document.getElementById("htip");let tipFrame=0,tipEv=null;
