@@ -223,7 +223,7 @@ canvas#ph{display:block;width:100%;height:100%}
         <div class="hmwrap"><canvas id="hm" aria-label="碰撞區域圖"></canvas><div class="tip" id="htip" role="tooltip" hidden></div></div>
         <div class="tlist" id="hlegend"></div>
         <div id="hnever"></div>
-        <p class="hint" id="hhover">把游標移到圖上（觸控裝置點一下）可以看該點的結果；靠近邊界時，下方對應的方程式會標亮。空心圓與虛線標的是右側參數欄的目前情境。</p>
+        <p class="hint" id="hhover">把游標移到圖上（觸控裝置點一下）可以看該點的結果；靠近邊界時，下方對應的方程式會標亮。空心圓與虛線標的是右側參數欄的目前情境，在圖上雙擊可以把目前情境設成該點。</p>
       </section>
 
       <section class="card stack" aria-labelledby="eq_h">
@@ -1855,6 +1855,13 @@ function showTip(e){
 hcv.addEventListener("pointermove",e=>{if(e.pointerType!=="touch") showTip(e);});
 hcv.addEventListener("pointerdown",e=>{if(e.pointerType==="touch") showTip(e);});
 hcv.addEventListener("pointerleave",e=>{if(e.pointerType!=="touch") hideTip();});
+// 雙擊：把兩軸參數設成該點，取到各參數的步進
+hcv.addEventListener("dblclick",e=>{
+  const h=heatAt(e);if(!h) return;
+  const snap=(id,v)=>{const p=P(id), d=(String(p.step).split(".")[1]||"").length;return p.int?Math.round(v):+(Math.round(v/p.step)*p.step).toFixed(d);};
+  setP(S,RG.xId,snap(RG.xId,h.x));setP(S,RG.yId,snap(RG.yId,h.y));
+  syncDt();buildVeh("m");buildVeh("p");buildRoad();changed();
+});
 document.addEventListener("pointerdown",e=>{if(e.pointerType==="touch"&&e.target!==hcv&&!tip.hidden) hideTip();});
 new ResizeObserver(()=>drawRegion()).observe(hcv);
 
