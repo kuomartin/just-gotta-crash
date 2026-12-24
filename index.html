@@ -1548,9 +1548,19 @@ let RG=null, crashGen=0, crashTimer=0, hot=null;
 const hcv=document.getElementById("hm"), hctx=hcv.getContext("2d"), HMARG={l:56,r:12,t:12,b:40};
 function sigWithout(s,ids){const w=clone(s);for(const id of ids) setP(w,id,0);return JSON.stringify(w);}
 const whyKey=w=>!w||typeof w!=="object"?null:w.kind==="v"?`v${w.i}${w.j}`:w.kind==="t"||w.kind==="c"?w.kind+(w.who||"")+w.edge:w.kind==="e"?"e"+w.who:w.kind;
-function regionKey(){
+function regionKey(s=S){
   const v=id=>document.getElementById(id).value, xId=v("hx"), yId=v("hy");
-  return [anyMode?"any":"now",xId,yId,v("hx0"),v("hx1"),v("hy0"),v("hy1"),v("hres"),sigWithout(S,anyMode?[xId,yId,"dt"]:[xId,yId])].join("|");
+  return [anyMode?"any":"now",xId,yId,v("hx0"),v("hx1"),v("hy0"),v("hy1"),v("hres"),sigWithout(s,anyMode?[xId,yId,"dt"]:[xId,yId])].join("|");
+}
+// 算過的結果依完整設定存最近 12 份；切回算過的設定（例如換回原本的反應動作）直接取用
+const CACHE=new Map(), CACHE_MAX=12;
+function cachePut(H){CACHE.delete(H.key);CACHE.set(H.key,H);while(CACHE.size>CACHE_MAX) CACHE.delete(CACHE.keys().next().value);}
+function applyResult(H,note){
+  RG=H;
+  document.getElementById("hmsg").textContent=H.ui.msg+(note||"");
+  document.getElementById("hlegend").innerHTML=H.ui.legend;
+  document.getElementById("hnever").innerHTML=H.ui.never||"";
+  drawRegion();buildEq();
 }
 // 參數一改就重算；只在「就是要撞」分頁顯示時才算
 function crashChanged(){
@@ -1559,24 +1569,47 @@ function crashChanged(){
 }
 async function runCrash(){
   poolCancel();
-  const gen=++crashGen;
-  if(!RG||!RG.done||RG.key!==regionKey()){if(!await (anyMode?runAny(gen):runRegion(gen))) return;}
-  else if(!RG.neverDone) await runNever(gen,RG);
+  const gen=++crashGen, key=regionKey(), hit=CACHE.get(key);
+  if(hit&&hit!==RG){cachePut(hit);applyResult(hit,"（之前算過，直接取用）");}
+  else if(!RG||!RG.done||RG.key!==key){const H=await (anyMode?runAny(gen):runRegion(gen));if(!H) return;if(H.neverDone) cachePut(H);}
+  else if(!RG.neverDone){
+    // 上次被打斷、「必定不會碰撞」還沒算完：補算後才放進快取
+    const nv=await runNever(gen,RG);if(nv===null) return;
+    RG.ui.never=nv;RG.neverDone=true;document.getElementById("hnever").innerHTML=nv;cachePut(RG);
+  }
+  if(gen!==crashGen) return;
+  await precompute(gen);
 }
-async function runRegion(gen){
-  const v=id=>document.getElementById(id).value, num=id=>Number(v(id)), msg=document.getElementById("hmsg");
+// 背景預算：目前的圖算完後，趁空閒把每台會反應的車換成其他反應動作（最有利優先）也算好放進快取。
+// 參數一改就跟著取消（poolCancel 與世代計數）
+async function precompute(gen){
+  for(const k of ["m","p"]){
+    if(S[k].trig==="none") continue;
+    for(const a of ["best","brake","accel"]){
+      if(gen!==crashGen) return;
+      if(S[k].act===a) continue;
+      const s2=clone(S);s2[k].act=a;
+      if(CACHE.has(regionKey(s2))) continue;
+      const H=await (anyMode?runAny(gen,s2,true):runRegion(gen,s2,true));
+      if(gen!==crashGen) return;
+      if(H) cachePut(H);
+    }
+  }
+}
+async function runRegion(gen,s=S,bg=false){
+  const v=id=>document.getElementById(id).value, num=id=>Number(v(id)), msg=bg?{}:document.getElementById("hmsg");
   const xId=v("hx"), yId=v("hy"), x0=num("hx0"), x1=num("hx1"), y0=num("hy0"), y1=num("hy1"), n=num("hres")||120;
   if(xId===yId){msg.textContent="橫軸與縱軸請選不同的參數。";return false;}
   if(!(x1>x0&&y1>y0)){msg.textContent="最大值要大於最小值。";return false;}
-  const base=clone(S), rows=new Array(n), t0=performance.now();
+  const base=clone(s), rows=new Array(n), t0=performance.now();
   // 先每隔 8 列，再逐步補齊；各列同時交給背景執行緒，依送出順序算完就先畫
   const order=[n-1];for(const st of [8,4,2,1]) for(let j=0;j<n;j+=st) if(!order.includes(j)) order.push(j);
-  const H={key:regionKey(),xId,yId,x0,x1,y0,y1,n,rows};RG=H;
+  const H={key:regionKey(s),xId,yId,x0,x1,y0,y1,n,rows};if(!bg) RG=H;
   const job=y=>poolExec("row",{base,xId,x0,x1,N:160,yId,y});
   let last=performance.now(),cnt=0;
   try{
     await Promise.all(order.map(j=>job(y0+(y1-y0)*j/(n-1)).then(r=>{rows[j]=r;cnt++;
-      if(gen===crashGen&&performance.now()-last>60){drawRegion();msg.textContent=`計算中 ${Math.round(cnt/n*100)}%`;last=performance.now();}})));
+      if(!bg&&gen===crashGen&&performance.now()-last>60){drawRegion();msg.textContent=`計算中 ${Math.round(cnt/n*100)}%`;last=performance.now();}})));
     if(gen!==crashGen) return false;
     // 區間出現、消失或型態改變的兩列之間補列，直到間距約小於一個像素，邊界才不會呈階梯狀
     let list=rows.slice();const minDy=(y1-y0)/1000;
@@ -1588,19 +1621,21 @@ async function runRegion(gen){
     }
     H.rows=list;
   }catch(e){if(e==="stop") return false;throw e;}
-  H.done=true;RG=H;
-  const notes=[xId,yId].filter(id=>inert(id,S)).map(id=>P(id).label);
-  msg.textContent=`完成（${((performance.now()-t0)/1000).toFixed(1)} s）。`+(notes.length?` 注意：${notes.join("、")}所屬的車設為不反應，這個軸不會有變化。`:"");
-  document.getElementById("hlegend").innerHTML=[1,2,3,0].map(t=>`<span><i style="background:${typeColor(t)};${t?"":"outline:1px solid var(--line)"}"></i>${TYPE_LABEL[t]}</span>`).join("");
-  drawRegion();buildEq();
-  await runNever(gen,H);
-  return true;
+  H.done=true;
+  const notes=[xId,yId].filter(id=>inert(id,s)).map(id=>P(id).label);
+  H.ui={msg:`完成（${((performance.now()-t0)/1000).toFixed(1)} s）。`+(notes.length?` 注意：${notes.join("、")}所屬的車設為不反應，這個軸不會有變化。`:""),
+    legend:[1,2,3,0].map(t=>`<span><i style="background:${typeColor(t)};${t?"":"outline:1px solid var(--line)"}"></i>${TYPE_LABEL[t]}</span>`).join("")};
+  if(!bg){applyResult(H);document.getElementById("hnever").textContent="計算必定不會碰撞的範圍…";}
+  const nv=await runNever(gen,H,s);
+  if(nv===null) return bg?false:H;
+  H.ui.never=nv;H.neverDone=true;
+  if(!bg) document.getElementById("hnever").innerHTML=nv;
+  return H;
 }
 // 必定不會碰撞：每個座標軸上「不管另一軸是多少都不會撞」的範圍。
 // 先用各列結果粗分，再沿另一軸求解有沒有會撞的點，二分出邊界
-async function runNever(gen,H){
-  const out=document.getElementById("hnever"), base=clone(S), rows=H.rows;
-  out.textContent="計算必定不會碰撞的範圍…";
+async function runNever(gen,H,s=S){
+  const base=clone(s), rows=H.rows;
   const xs=Array.from({length:401},(_,i)=>H.x0+(H.x1-H.x0)*i/400);
   const axes=[
     {id:H.xId,a0:H.x0,a1:H.x1,oid:H.yId,o0:H.y0,o1:H.y1,coarse:xs.map(x=>[x,rows.some(r=>r.segs.some(g=>x>=g.x0&&x<=g.x1))])},
@@ -1614,15 +1649,15 @@ async function runNever(gen,H){
         tasks.push(poolExec("neverCut",{base,id:A.id,lo:A.coarse[i-1][0],hi:A.coarse[i][0],s0:A.coarse[i-1][1],oid:A.oid,o0:A.o0,o1:A.o1}));
       return Promise.all(tasks);
     }));
-  }catch(e){if(e==="stop") return;throw e;}
-  if(gen!==crashGen) return;
+  }catch(e){if(e==="stop") return null;throw e;}
+  if(gen!==crashGen) return null;
   const lines=axes.map((A,k)=>{
     let state=A.coarse[0][1], from=A.a0; const free=[];
     for(const c of res[k]){if(!state) free.push([from,c]); state=!state; from=c;}
     if(!state) free.push([from,A.a1]);
     return neverText(A,free);
   });
-  out.innerHTML=lines.map(t=>`<div>${t}</div>`).join("");H.neverDone=true;
+  return lines.map(t=>`<div>${t}</div>`).join("");
 }
 function neverText(A,free,any){
   const p=P(A.id), o=P(A.oid), d=Math.max(0,Math.min(6,4-Math.floor(Math.log10(A.a1-A.a0)))), f=v=>v.toFixed(d);
@@ -1797,30 +1832,31 @@ function refreshAxes(){
     else{el.value=PARAMS.find(p=>ok(p)&&p.id!==ot).id;axisDefaults(id,id+"0",id+"1");}
   }
 }
-async function runAny(gen){
-  const v=id=>document.getElementById(id).value, num=id=>Number(v(id)), msg=document.getElementById("hmsg");
+async function runAny(gen,s=S,bg=false){
+  const v=id=>document.getElementById(id).value, num=id=>Number(v(id)), msg=bg?{}:document.getElementById("hmsg");
   const xId=v("hx"), yId=v("hy"), x0=num("hx0"), x1=num("hx1"), y0=num("hy0"), y1=num("hy1");
   if(xId===yId){msg.textContent="橫軸與縱軸請選不同的參數。";return false;}
   if(!(x1>x0&&y1>y0)){msg.textContent="最大值要大於最小值。";return false;}
   const r=hcv.getBoundingClientRect(), W=Math.max(200,r.width-HMARG.l-HMARG.r), H=Math.max(120,r.height-HMARG.t-HMARG.b);
   const t0=performance.now();let last=t0;
-  const tick=async f=>{if(performance.now()-last>40){msg.textContent=`計算中 ${Math.round(f*100)}%`;await sleep();last=performance.now();if(gen!==crashGen) throw "stop";}};
+  const tick=async f=>{if(performance.now()-last>40){if(!bg) msg.textContent=`計算中 ${Math.round(f*100)}%`;await sleep();last=performance.now();if(gen!==crashGen) throw "stop";}};
   let A;
-  try{A=await solveAny(clone(S),xId,yId,[x0,x1],[y0,y1],{W,H,scan:2,...(RES[v("hres")]||RES[120])},tick,poolExec,POOL.failed?1:POOL.size);}
+  try{A=await solveAny(clone(s),xId,yId,[x0,x1],[y0,y1],{W,H,scan:2,...(RES[v("hres")]||RES[120])},tick,poolExec,POOL.failed?1:POOL.size);}
   catch(e){if(e==="stop") return false;throw e;}
-  RG={mode:"any",key:regionKey(),xId,yId,x0,x1,y0,y1,...A,done:true,neverDone:true};
-  const st=A.stat;
-  msg.textContent=`完成（${((performance.now()-t0)/1000).toFixed(1)} s）。`
+  if(gen!==crashGen) return false;
+  const Hr={mode:"any",key:regionKey(s),xId,yId,x0,x1,y0,y1,...A,done:true,neverDone:true}, st=A.stat;
+  Hr.ui={msg:`完成（${((performance.now()-t0)/1000).toFixed(1)} s）。`
     +(isFinite(st.D0)?`時間差範圍自動取 ${st.D0.toFixed(1)}～${st.D1.toFixed(1)} s。`:"這組設定下時間差只讓軌跡平移，不必限制範圍。")
     +(st.capped?" 有些點在 ±30 s 的範圍邊緣仍會撞，多半是一方停在對方路徑上、另一方很晚才到。":"")
-    +(S.p.trig==="none"?" 警車不反應，結果包含機車停住後被晚到的警車撞上的情況。":"");
-  document.getElementById("hlegend").innerHTML=`<span><i style="background:${typeColor(1)}"></i>範圍內某個時間差會撞</span><span><i style="background:${typeColor(0)};outline:1px solid var(--line)"></i>任何時間差都不撞</span>`;
-  drawRegion();buildEq();anyNever();
-  return true;
+    +(s.p.trig==="none"?" 警車不反應，結果包含機車停住後被晚到的警車撞上的情況。":""),
+    legend:`<span><i style="background:${typeColor(1)}"></i>範圍內某個時間差會撞</span><span><i style="background:${typeColor(0)};outline:1px solid var(--line)"></i>任何時間差都不撞</span>`};
+  Hr.ui.never=anyNever(Hr);
+  if(!bg) applyResult(Hr);
+  return Hr;
 }
 // 任何模式的「必定不會碰撞」：由掃描線上會撞的區段求兩軸的範圍
-function anyNever(){
-  const R=RG, xs=[], ys=[];
+function anyNever(R){
+  const xs=[], ys=[];
   for(const s of R.spans) if(s.row.length){ys.push(s.y);for(const [a,b] of s.row) xs.push(a,b);}
   const px=x=>R.x0+(R.x1-R.x0)*Math.max(0,Math.min(R.W,x))/R.W, py=y=>R.y0+(R.y1-R.y0)*Math.max(0,Math.min(R.H,y))/R.H;
   const free=(lo,hi,a0,a1)=>lo===null?[[a0,a1]]:[...(lo>a0?[[a0,lo]]:[]),...(hi<a1?[[hi,a1]]:[])];
@@ -1829,7 +1865,7 @@ function anyNever(){
   // 最靠邊的掃描線距圖框不到一條掃描線時，視為碰到圖框
   const ly=ys.length?(Math.min(...ys)<=sl?R.y0:py(Math.min(...ys)-sl/2)):null, hy=ys.length?(Math.max(...ys)>=R.H-sl?R.y1:py(Math.max(...ys)+sl/2)):null;
   const A1={id:R.xId,a0:R.x0,a1:R.x1,oid:R.yId,o0:R.y0,o1:R.y1}, A2={id:R.yId,a0:R.y0,a1:R.y1,oid:R.xId,o0:R.x0,o1:R.x1};
-  document.getElementById("hnever").innerHTML=[neverText(A1,free(lx,hx,R.x0,R.x1),true),neverText(A2,free(ly,hy,R.y0,R.y1),true)].map(t=>`<div>${t}</div>`).join("");
+  return [neverText(A1,free(lx,hx,R.x0,R.x1),true),neverText(A2,free(ly,hy,R.y0,R.y1),true)].map(t=>`<div>${t}</div>`).join("");
 }
 
 // ---------- 分頁 ----------
