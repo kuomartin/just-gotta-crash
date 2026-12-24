@@ -1225,14 +1225,40 @@ for(const id of ["dt_r","dt_n"]) document.getElementById(id).addEventListener("i
 document.getElementById("dt_rst").addEventListener("click",()=>{S.dt=DEFAULT.dt;syncDt();changed();});
 function buildAll(){syncDt();buildVeh("m");buildVeh("p");buildRoad();buildOcc();buildLim();syncCrash();}
 
-// ---------- 分享連結：# 後面是場地、情境、滑桿上下界、座標軸設定與目前分頁（base64url） ----------
-const SHARE_VER=3;
+// ---------- 分享連結：# 後面是 v=版本&欄位=值…，只列出與該版本基準不同的場地、情境、滑桿上下界、座標軸設定與分頁 ----------
+// 基準是 DEFAULT。改 DEFAULT 時，把改之前的 DEFAULT（含 h）以字面值存成 SHARE_BASES[目前的 SHARE_VER]，再把 SHARE_VER 加一，舊連結才會還原成分享當時的情境。
+// 遮蔽物是巢狀資料，與基準不同時整份以 JSON 的 base64url 帶走。版本 3 的連結是整份情境 JSON 的 base64url，仍可開啟。
+const SHARE_VER=4, SHARE_BASES={}, SHARE_GROUPS=["A","B","m","p","h"];
 let linkTab=null;
-function encode(s){const b=new TextEncoder().encode(JSON.stringify({ver:SHARE_VER,...s,tab:curTab()}));let bin="";b.forEach(x=>bin+=String.fromCharCode(x));return btoa(bin).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");}
-function decode(c){c=c.trim().replace(/^#/,"").replace(/-/g,"+").replace(/_/g,"/");const bin=atob(c);const b=Uint8Array.from(bin,x=>x.charCodeAt(0));return JSON.parse(new TextDecoder().decode(b));}
+const b64e=t=>{let bin="";new TextEncoder().encode(t).forEach(x=>bin+=String.fromCharCode(x));return btoa(bin).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");};
+const b64d=c=>new TextDecoder().decode(Uint8Array.from(atob(c.replace(/-/g,"+").replace(/_/g,"/")),x=>x.charCodeAt(0)));
+function encode(s){
+  const out=[["v",SHARE_VER]];
+  if(s.dt!==DEFAULT.dt) out.push(["dt",s.dt]);
+  for(const g of SHARE_GROUPS) for(const f in DEFAULT[g]) if(s[g][f]!==DEFAULT[g][f]) out.push([g+"."+f,s[g][f]]);
+  for(const id in s.lim) out.push(["lim."+id,s.lim[id].join(",")]);
+  if(JSON.stringify(s.occ)!==JSON.stringify(DEFAULT.occ)) out.push(["occ",b64e(JSON.stringify(s.occ))]);
+  const tab=curTab();if(tab!=="demo") out.push(["tab",tab]);
+  return out.map(([k,v])=>k+"="+encodeURIComponent(v).replace(/%2C/g,",")).join("&");
+}
+function decode(c){
+  c=c.trim().replace(/^#/,"");
+  if(!c.startsWith("v=")){const o=JSON.parse(b64d(c));if(o.ver!==3) throw new Error("unsupported");return o;}
+  const q=new URLSearchParams(c), v=+q.get("v"), base=v===SHARE_VER?DEFAULT:SHARE_BASES[v];
+  if(!base) throw new Error("unsupported");
+  const s=clone(base);s.lim={};s.tab="demo";
+  for(const [k,val] of q){
+    if(k==="dt") s.dt=+val;
+    else if(k==="tab") s.tab=val;
+    else if(k==="occ") s.occ=JSON.parse(b64d(val));
+    else if(k.startsWith("lim.")) s.lim[k.slice(4)]=val.split(",").map(Number);
+    else{const i=k.indexOf("."), g=k.slice(0,i), f=k.slice(i+1);
+      if(SHARE_GROUPS.includes(g)&&f in base[g]) s[g][f]=typeof base[g][f]==="number"?+val:val;}
+  }
+  return s;
+}
 const shareLink=()=>`${location.origin}${location.pathname}#${encode(S)}`;
 function adopt(obj){
-  if(obj.ver!==SHARE_VER) throw new Error("unsupported");
   const s=clone(DEFAULT);
   for(const g of ["A","B","m","p"]) if(obj[g]) Object.assign(s[g],obj[g]);
   if(typeof obj.dt==="number") s.dt=obj.dt;
