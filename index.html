@@ -314,7 +314,8 @@ const DEFAULT={
   occ:[
     {name:"東北角建物",on:true,pts:[[15.5,150],[15.5,45.6],[16.2,35.1],[21.7,30.2],[150,61.4],[150,150]]}
   ],
-  lim:{}                                   // 使用者改過的滑桿上下界：{參數 id: [下界, 上界]}
+  lim:{},                                  // 使用者改過的滑桿上下界：{參數 id: [下界, 上界]}
+  h:null                                   // 「就是要撞」的座標軸設定，表單建好後由 readCrash() 填入預設
 };
 const clone=o=>JSON.parse(JSON.stringify(o));
 let S=clone(DEFAULT);
@@ -1209,7 +1210,7 @@ function buildLim(){
 function limChanged(id){
   syncDt();buildVeh("m");buildVeh("p");buildRoad();
   for(const a of ["hx","hy"]) if(!id||document.getElementById(a).value===id) axisDefaults(a,a+"0",a+"1");
-  changed();
+  S.h=readCrash();changed();
 }
 function syncDt(){
   const [lo,hi]=lim("dt");
@@ -1221,11 +1222,12 @@ for(const id of ["dt_r","dt_n"]) document.getElementById(id).addEventListener("i
   S.dt=v; document.getElementById(id==="dt_r"?"dt_n":"dt_r").value=v; document.getElementById("dt_rst").hidden=v===DEFAULT.dt; changed();
 });
 document.getElementById("dt_rst").addEventListener("click",()=>{S.dt=DEFAULT.dt;syncDt();changed();});
-function buildAll(){syncDt();buildVeh("m");buildVeh("p");buildRoad();buildOcc();buildLim();}
+function buildAll(){syncDt();buildVeh("m");buildVeh("p");buildRoad();buildOcc();buildLim();syncCrash();}
 
-// ---------- 分享連結：# 後面是場地、情境與滑桿上下界（base64url） ----------
-const SHARE_VER=2;
-function encode(s){const b=new TextEncoder().encode(JSON.stringify({ver:SHARE_VER,...s}));let bin="";b.forEach(x=>bin+=String.fromCharCode(x));return btoa(bin).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");}
+// ---------- 分享連結：# 後面是場地、情境、滑桿上下界、座標軸設定與目前分頁（base64url） ----------
+const SHARE_VER=3;
+let linkTab=null;
+function encode(s){const b=new TextEncoder().encode(JSON.stringify({ver:SHARE_VER,...s,tab:curTab()}));let bin="";b.forEach(x=>bin+=String.fromCharCode(x));return btoa(bin).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");}
 function decode(c){c=c.trim().replace(/^#/,"").replace(/-/g,"+").replace(/_/g,"/");const bin=atob(c);const b=Uint8Array.from(bin,x=>x.charCodeAt(0));return JSON.parse(new TextDecoder().decode(b));}
 const shareLink=()=>`${location.origin}${location.pathname}#${encode(S)}`;
 function adopt(obj){
@@ -1235,6 +1237,8 @@ function adopt(obj){
   if(typeof obj.dt==="number") s.dt=obj.dt;
   if(Array.isArray(obj.occ)) s.occ=obj.occ;
   if(obj.lim&&typeof obj.lim==="object") s.lim=obj.lim;
+  if(obj.h&&typeof obj.h==="object") Object.assign(s.h,obj.h);
+  if(TABS.includes(obj.tab)) linkTab=obj.tab;
   S=s;buildAll();changed();
 }
 
@@ -1392,11 +1396,7 @@ function record(){
   if(now-HIST.t>600){HIST.undo.push(HIST.cur);if(HIST.undo.length>200) HIST.undo.shift();}
   HIST.redo=[];HIST.cur=j;HIST.t=now;
 }
-function restore(j){
-  const limDiff=JSON.stringify(S.lim)!==JSON.stringify(JSON.parse(j).lim);
-  S=JSON.parse(j);HIST.cur=j;HIST.t=0;buildOcc();
-  if(limDiff){buildLim();limChanged(null);}else{buildAll();changed();}
-}
+function restore(j){S=JSON.parse(j);HIST.cur=j;HIST.t=0;buildAll();changed();}
 function step(from,to){record();if(!from.length) return;to.push(HIST.cur);restore(from.pop());}
 document.addEventListener("keydown",e=>{
   if(!(e.ctrlKey||e.metaKey)||e.altKey||e.target.tagName==="TEXTAREA") return;
@@ -1462,6 +1462,7 @@ document.getElementById("reset").onclick=()=>{
 };
 document.getElementById("about").onclick=()=>document.getElementById("aboutdlg").showModal();
 document.getElementById("copy").onclick=async()=>{const el=document.getElementById("link"), msg=document.getElementById("sharemsg");
+  el.value=shareLink();
   try{await navigator.clipboard.writeText(el.value);msg.textContent="已複製分享連結。";}
   catch{el.hidden=false;el.focus();el.select();msg.textContent="無法直接複製，已選取連結，請手動複製。";}};
 document.getElementById("limreset").onclick=()=>{S.lim={};buildLim();limChanged(null);};
@@ -1544,8 +1545,21 @@ function fillSelect(id,val){const el=document.getElementById(id);el.innerHTML=PA
 function axisDefaults(sel,a,b){const [lo,hi]=lim(document.getElementById(sel).value);document.getElementById(a).value=lo;document.getElementById(b).value=hi;}
 fillSelect("hx","dt");fillSelect("hy","m.v");
 axisDefaults("hx","hx0","hx1");axisDefaults("hy","hy0","hy1");
-for(const id of ["hx","hy"]) document.getElementById(id).addEventListener("change",()=>{axisDefaults(id,id+"0",id+"1");crashChanged();});
-for(const id of ["hx0","hx1","hy0","hy1","hres"]) document.getElementById(id).addEventListener("change",crashChanged);
+let anyMode=false;
+// 座標軸設定存在 S.h，跟著分享連結與復原紀錄走；表單是 S.h 的鏡像
+function readCrash(){const v=id=>document.getElementById(id).value;
+  return {mode:anyMode?"any":"now",x:v("hx"),x0:+v("hx0"),x1:+v("hx1"),y:v("hy"),y0:+v("hy0"),y1:+v("hy1"),res:+v("hres")};}
+function syncCrash(){
+  const h=S.h, el=id=>document.getElementById(id);
+  anyMode=h.mode==="any";
+  for(const b of document.querySelectorAll("#dtmode button")) b.setAttribute("aria-checked",String((b.dataset.v==="any")===anyMode));
+  for(const id of ["hx","hy"]) el(id).innerHTML=PARAMS.filter(axisOK).map(p=>`<option value="${p.id}">${p.label}（${p.unit}）</option>`).join("");
+  el("hx").value=h.x;el("hy").value=h.y;el("hres").value=h.res;
+  for(const k of ["x0","x1","y0","y1"]) el("h"+k).value=h[k];
+}
+DEFAULT.h=readCrash();S.h=clone(DEFAULT.h);
+for(const id of ["hx","hy"]) document.getElementById(id).addEventListener("change",()=>{axisDefaults(id,id+"0",id+"1");S.h=readCrash();changed();});
+for(const id of ["hx0","hx1","hy0","hy1","hres"]) document.getElementById(id).addEventListener("change",()=>{S.h=readCrash();changed();});
 function niceTicks(a,b,k=5){const span=b-a,step0=span/k,mag=Math.pow(10,Math.floor(Math.log10(step0)));const step=[1,2,2.5,5,10].map(m=>m*mag).find(s=>s>=step0);const out=[];for(let v=Math.ceil(a/step)*step;v<=b+1e-9;v+=step) out.push(+v.toFixed(6));return out;}
 
 // ---------- 背景執行緒：解析判定在 Worker 裡算，主執行緒只負責畫圖 ----------
@@ -1593,9 +1607,10 @@ function regionKey(s=S){
 // 算過的結果依完整設定存最近 12 份；切回算過的設定（例如換回原本的反應動作）直接取用
 const CACHE=new Map(), CACHE_MAX=12;
 function cachePut(H){CACHE.delete(H.key);CACHE.set(H.key,H);while(CACHE.size>CACHE_MAX) CACHE.delete(CACHE.keys().next().value);}
-function applyResult(H,note){
+// 訊息開頭：新算的顯示耗時；取自快取的說明來源，耗時對使用者沒有意義
+function applyResult(H,cached){
   RG=H;
-  document.getElementById("hmsg").textContent=H.ui.msg+(note||"");
+  document.getElementById("hmsg").textContent=(cached?(H.bg?"背景已預先算好，直接取用。":"之前算過，直接取用。"):`完成（${H.sec.toFixed(1)} s）。`)+H.ui.msg;
   document.getElementById("hlegend").innerHTML=H.ui.legend;
   document.getElementById("hnever").innerHTML=H.ui.never||"";
   drawRegion();buildEq();
@@ -1608,7 +1623,7 @@ function crashChanged(){
 async function runCrash(){
   poolCancel();
   const gen=++crashGen, key=regionKey(), hit=CACHE.get(key);
-  if(hit&&hit!==RG){cachePut(hit);applyResult(hit,"（之前算過，直接取用）");}
+  if(hit&&hit!==RG){cachePut(hit);applyResult(hit,true);}
   else if(!RG||!RG.done||RG.key!==key){const H=await (anyMode?runAny(gen):runRegion(gen));if(!H) return;if(H.neverDone) cachePut(H);}
   else if(!RG.neverDone){
     // 上次被打斷、「必定不會碰撞」還沒算完：補算後才放進快取
@@ -1661,7 +1676,8 @@ async function runRegion(gen,s=S,bg=false){
   }catch(e){if(e==="stop") return false;throw e;}
   H.done=true;
   const notes=[xId,yId].filter(id=>inert(id,s)).map(id=>P(id).label);
-  H.ui={msg:`完成（${((performance.now()-t0)/1000).toFixed(1)} s）。`+(notes.length?` 注意：${notes.join("、")}所屬的車設為不反應，這個軸不會有變化。`:""),
+  H.sec=(performance.now()-t0)/1000;H.bg=bg;
+  H.ui={msg:(notes.length?`注意：${notes.join("、")}所屬的車設為不反應，這個軸不會有變化。`:""),
     legend:[1,2,3,0].map(t=>`<span><i style="background:${typeColor(t)};${t?"":"outline:1px solid var(--line)"}"></i>${TYPE_LABEL[t]}</span>`).join("")};
   if(!bg){applyResult(H);document.getElementById("hnever").textContent="計算必定不會碰撞的範圍…";}
   const nv=await runNever(gen,H,s);
@@ -1851,18 +1867,18 @@ function buildEq(){
 }
 
 // ---------- 任何時間差模式 ----------
-let anyMode=false;
 // 精細度：「目前值」模式是列數，「任何時間差」模式是追蹤的容許誤差（px）與找起點的掃描密度
 const RES={60:{tol:2,edgeN:20,gridN:4},120:{tol:1,edgeN:40,gridN:8},240:{tol:0.5,edgeN:80,gridN:12}};
 function setMode(on){
   anyMode=on;
   for(const b of document.querySelectorAll("#dtmode button")) b.setAttribute("aria-checked",String((b.dataset.v==="any")===on));
-  refreshAxes();crashChanged();
+  refreshAxes();S.h=readCrash();changed();
 }
 for(const b of document.querySelectorAll("#dtmode button")) b.addEventListener("click",()=>setMode(b.dataset.v==="any"));
 // 任何模式下時間差不能當座標軸
+const axisOK=p=>p.axis&&!(anyMode&&p.id==="dt");
 function refreshAxes(){
-  const ok=p=>p.axis&&!(anyMode&&p.id==="dt");
+  const ok=axisOK;
   for(const [id,other] of [["hx","hy"],["hy","hx"]]){
     const el=document.getElementById(id), cur=el.value, ot=document.getElementById(other).value;
     el.innerHTML=PARAMS.filter(ok).map(p=>`<option value="${p.id}">${p.label}（${p.unit}）</option>`).join("");
@@ -1883,8 +1899,8 @@ async function runAny(gen,s=S,bg=false){
   catch(e){if(e==="stop") return false;throw e;}
   if(gen!==crashGen) return false;
   const Hr={mode:"any",key:regionKey(s),xId,yId,x0,x1,y0,y1,...A,done:true,neverDone:true}, st=A.stat;
-  Hr.ui={msg:`完成（${((performance.now()-t0)/1000).toFixed(1)} s）。`
-    +(isFinite(st.D0)?`時間差範圍自動取 ${st.D0.toFixed(1)}～${st.D1.toFixed(1)} s。`:"這組設定下時間差只讓軌跡平移，不必限制範圍。")
+  Hr.sec=(performance.now()-t0)/1000;Hr.bg=bg;
+  Hr.ui={msg:(isFinite(st.D0)?`時間差範圍自動取 ${st.D0.toFixed(1)}～${st.D1.toFixed(1)} s。`:"這組設定下時間差只讓軌跡平移，不必限制範圍。")
     +(st.capped?" 有些點在 ±30 s 的範圍邊緣仍會撞，多半是一方停在對方路徑上、另一方很晚才到。":"")
     +(s.p.trig==="none"?" 警車不反應，結果包含機車停住後被晚到的警車撞上的情況。":""),
     legend:`<span><i style="background:${typeColor(1)}"></i>範圍內某個時間差會撞</span><span><i style="background:${typeColor(0)};outline:1px solid var(--line)"></i>任何時間差都不撞</span>`};
@@ -1909,6 +1925,7 @@ function anyNever(R){
 // ---------- 分頁 ----------
 // 地圖在「情境演示」與「設定」之間共用同一個元素；頂點只能在「設定」編輯
 const TABS=["demo","crash","set"];
+const curTab=()=>TABS.find(t=>document.getElementById("tab_"+t).getAttribute("aria-selected")==="true");
 function selectTab(k,focus){
   for(const t of TABS){const on=t===k, b=document.getElementById("tab_"+t);
     b.setAttribute("aria-selected",String(on));b.tabIndex=on?0:-1;document.getElementById("pane_"+t).hidden=!on;}
@@ -1917,6 +1934,7 @@ function selectTab(k,focus){
   document.querySelector(".app").classList.toggle("solo",k==="set");
   if(focus) document.getElementById("tab_"+k).focus();
   try{localStorage.setItem("crash-sim-tab",k);}catch{}
+  document.getElementById("link").value=shareLink();
   if(k==="crash") crashChanged();
 }
 for(const t of TABS){const b=document.getElementById("tab_"+t);
@@ -1935,7 +1953,7 @@ fit();tCur=R.tStart;render();
 // 開場停在碰撞前約 1.5 秒
 tCur=Math.max(R.tStart,(R.contact??0)-1.5);render();
 let savedTab=null;try{savedTab=localStorage.getItem("crash-sim-tab");}catch{}
-selectTab(TABS.includes(savedTab)?savedTab:"demo");
+selectTab(linkTab||(TABS.includes(savedTab)?savedTab:"demo"));
 </script>
 
 </body></html>
