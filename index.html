@@ -97,6 +97,21 @@ textarea{width:100%;min-height:60px;font-family:var(--mono);font-size:12px;backg
 .tabs button[aria-selected="true"]{color:var(--fg);border-bottom-color:var(--accent)}
 .phwrap{position:relative;aspect-ratio:4/3;max-width:100%}
 canvas#ph{display:block;width:100%;height:100%}
+.slrow{display:grid;grid-template-columns:minmax(0,1fr) 6.5em;gap:8px;align-items:center}
+.slrow input[type=range]{accent-color:var(--accent);padding:0;border:0;background:none}
+.slnote:empty{display:none}
+.stackf{display:flex;flex-direction:column;gap:10px}
+.flab{font-size:12px;color:var(--muted)}
+.seg{display:flex;flex-wrap:wrap;gap:4px}
+.seg button[aria-checked="true"]{background:var(--accent);border-color:var(--accent);color:#fff}
+.linkbox{width:100%;font-family:var(--mono);font-size:12px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:5px;padding:6px}
+#plim td,#plim th{text-align:left}
+#proad,#palign{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px 24px}
+#plim input{width:7em;background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:3px 6px;font-family:var(--mono)}
+#hnever{display:flex;flex-direction:column;gap:4px;font-size:13px}
+.app.solo{grid-template-columns:minmax(0,1fr)}
+#slot_set .mapwrap{max-height:70vh}
+.app.solo>.col:last-child{display:none}
 #eqout th,#eqout td{text-align:left}
 #eqout td:nth-child(2){font-family:var(--mono);font-size:12px}
 #eqout td.num{text-align:right;white-space:nowrap}
@@ -112,11 +127,13 @@ canvas#ph{display:block;width:100%;height:100%}
 <nav class="tabs" role="tablist" aria-label="分頁">
   <button type="button" role="tab" id="tab_demo" aria-controls="pane_demo" aria-selected="true">情境演示</button>
   <button type="button" role="tab" id="tab_crash" aria-controls="pane_crash" aria-selected="false" tabindex="-1">就是要撞</button>
+  <button type="button" role="tab" id="tab_set" aria-controls="pane_set" aria-selected="false" tabindex="-1">設定</button>
 </nav>
 
 <div class="app">
   <div class="col">
     <div class="col" role="tabpanel" id="pane_demo" aria-labelledby="tab_demo">
+      <div id="slot_demo">
       <div class="mapwrap" id="mapwrap">
         <canvas id="map" aria-label="路口俯視圖"></canvas>
         <div class="maptools">
@@ -131,6 +148,7 @@ canvas#ph{display:block;width:100%;height:100%}
           <span><i style="background:#ff5a5a"></i>被擋</span>
           <span><i style="background:rgba(255,80,80,.45)"></i>衝突區</span>
         </div>
+      </div>
       </div>
 
       <div class="card">
@@ -163,7 +181,7 @@ canvas#ph{display:block;width:100%;height:100%}
     <div class="col" role="tabpanel" id="pane_crash" aria-labelledby="tab_crash" hidden>
       <section class="card stack" aria-labelledby="hm_h">
         <h2 id="hm_h">碰撞區域</h2>
-        <p class="hint">任選兩個參數當座標軸，其他參數沿用右側的目前情境。這裡不做模擬：每一列直接解出會撞與錯開的邊界，精度約為橫軸範圍的十億分之一。參數一改就自動重算。</p>
+        <p class="hint">任選兩個參數當座標軸，預設範圍是「設定」裡的滑桿上下界，其他參數沿用右側的目前情境。這裡不做模擬：每一列直接解出會撞與錯開的邊界，精度約為橫軸範圍的十億分之一。參數一改就自動重算。</p>
         <div class="axes">
           <div class="f"><label for="hx">橫軸</label><select id="hx"></select></div>
           <div class="f"><label for="hx0">最小</label><input id="hx0" type="number" step="any"></div>
@@ -176,6 +194,7 @@ canvas#ph{display:block;width:100%;height:100%}
         <p class="hint" id="hmsg"></p>
         <div class="hmwrap"><canvas id="hm" aria-label="碰撞區域圖"></canvas></div>
         <div class="tlist" id="hlegend"></div>
+        <div id="hnever"></div>
         <p class="hint" id="hhover">把游標移到圖上可以看該點的結果；靠近邊界時，下方對應的方程式會標亮。</p>
       </section>
 
@@ -192,6 +211,38 @@ canvas#ph{display:block;width:100%;height:100%}
         <div id="sout" class="tbl"></div>
       </section>
     </div>
+
+    <div class="col" role="tabpanel" id="pane_set" aria-labelledby="tab_set" hidden>
+      <div id="slot_set"></div>
+      <section class="card stack" aria-labelledby="occ_h">
+        <h2 id="occ_h">遮蔽物</h2>
+        <div id="occlist"></div>
+        <div class="row">
+          <button id="occedit">編輯頂點</button>
+          <button id="occadd">新增矩形</button>
+          <button id="occreset">還原預設</button>
+        </div>
+        <p class="hint">開啟「編輯頂點」後，拖曳圖上的白點即可移動頂點；在邊上雙擊可新增頂點，在頂點上雙擊可刪除。</p>
+      </section>
+      <section class="card stack" aria-labelledby="road_h">
+        <h2 id="road_h">道路與車道</h2>
+        <div class="stackf" id="proad"></div>
+        <p class="hint">光復路以南北向為準，警車由北往南。興德路的角度是兩條行車方向的夾角，改角度時以分隔島邊線與光復路中線的交點為軸旋轉。車道數與車道寬決定車輛橫向位置的車道標籤，以及另一方的路口邊線（時間差的計時點）。</p>
+        <details>
+          <summary>底圖對位</summary>
+          <div class="body">
+            <div class="stackf" id="palign"></div>
+            <p class="hint">把道路對準空照圖用的位置。改了以後道路會和底圖、遮蔽物錯開。</p>
+          </div>
+        </details>
+      </section>
+      <section class="card stack" aria-labelledby="lim_h">
+        <h2 id="lim_h">滑桿上下界</h2>
+        <p class="hint">每個滑桿的範圍，也是「就是要撞」座標軸的預設範圍。數字框仍可輸入範圍外的值。上下界會跟著分享連結一起帶走。</p>
+        <div id="plim" class="tbl"></div>
+        <div class="row"><button id="limreset">全部還原</button></div>
+      </section>
+    </div>
   </div>
 
   <div class="col">
@@ -206,49 +257,28 @@ canvas#ph{display:block;width:100%;height:100%}
     </div>
     <details open>
       <summary><span class="sw" style="background:var(--moto)"></span>機車</summary>
-      <div class="body"><div class="grid" id="pm"></div></div>
+      <div class="body"><div class="stackf" id="pm"></div></div>
     </details>
     <details open>
       <summary><span class="sw" style="background:var(--police)"></span>警車</summary>
-      <div class="body"><div class="grid" id="pp"></div></div>
+      <div class="body"><div class="stackf" id="pp"></div></div>
     </details>
     <details>
-      <summary>道路與車道</summary>
+      <summary>分享</summary>
       <div class="body">
-        <div class="grid" id="proad"></div>
-        <p class="hint">光復路以南北向為準，警車由北往南。興德路的角度是兩條行車方向的夾角，改角度時以分隔島邊線與光復路中線的交點為軸旋轉。車道 1 是最內側（靠中線或分隔島）。</p>
-      </div>
-    </details>
-    <details>
-      <summary>遮蔽物</summary>
-      <div class="body">
-        <div id="occlist"></div>
+        <p class="hint">分享連結包含場地、情境與滑桿上下界，打開就是同一組設定。</p>
+        <input id="link" class="linkbox" readonly aria-label="分享連結">
         <div class="row">
-          <button id="occedit">編輯頂點</button>
-          <button id="occadd">新增矩形</button>
-          <button id="occreset">還原預設</button>
-        </div>
-        <p class="hint">開啟「編輯頂點」後，拖曳圖上的白點即可移動頂點；在邊上雙擊可新增頂點，在頂點上雙擊可刪除。</p>
-      </div>
-    </details>
-    <details>
-      <summary>分享情境</summary>
-      <div class="body">
-        <p class="hint">情境碼包含所有參數。把情境碼接在這個頁面的網址後面（網址＋#＋情境碼），別人打開就是同一組情境；也可以貼到下方載入。</p>
-        <textarea id="code" readonly aria-label="情境碼"></textarea>
-        <div class="row">
-          <button id="copy">複製情境碼</button>
-          <button id="load">載入貼上的情境碼</button>
+          <button id="copy">複製分享連結</button>
           <button id="reset">全部還原為事故預設</button>
         </div>
-        <textarea id="paste" placeholder="把情境碼貼在這裡" aria-label="貼上情境碼"></textarea>
         <p class="hint" id="sharemsg"></p>
       </div>
     </details>
     <div class="card note">
       <p><b>這是什麼：</b>在這組假設下兩車能不能錯開的運動學模型。它不能判定肇事責任。</p>
       <p><b>預設值來源：</b>路口、號誌與受損位置取自新聞報導；車速 67.8／87.4 km/h 取自網路上流傳的事故分析圖卡，未經查證；兩車都在最內側車道、都沒有減速，是傳聞說法；時間差 −0.06 s 是依新聞所述的車損反推的：機車車頭撞上警車左側前後車門，接觸點約在警車車頭後 2.5 m（時間差在 −0.14～0.04 s 之間都是機車撞警車左側）；行向、車道位置、遮蔽物輪廓是從空照圖推估的。</p>
-      <p><b>判定方法：</b>不做逐步模擬。兩車只改速度、不改方向，所以外框是否重疊只看兩車車頭位置，會重疊的位置組合是一個固定的凸多邊形（相平面圖上的紅色區域）。每台車用「車頭到達某個位置的時刻」描述，定速、煞車、加速都有公式；會撞的條件是「警車到達時刻 − 機車到達時刻」在這個多邊形上的最小值 ≤ 0 ≤ 最大值，極值只會出現在多邊形的頂點，或某條邊上兩車速度比等於邊斜率的點。看到對方的時刻是「視線掃過遮蔽物角點」那條方程式的根。「情境演示」把一組解依時間畫出來；「就是要撞」沿每一列直接求出邊界。</p>
+      <p><b>判定方法：</b>不做逐步模擬。兩車只改速度、不改方向，所以外框是否重疊只看兩車車頭位置，會重疊的位置組合是一個固定的凸多邊形（相平面圖上的紅色區域）。每台車用「車頭到達某個位置的時刻」描述，定速、煞車、加速都有公式；會撞的條件是「警車到達時刻 − 機車到達時刻」在這個多邊形上的最小值 ≤ 0 ≤ 最大值，極值只會出現在多邊形的頂點，或某條邊上兩車速度比等於邊斜率的點。看到對方的時刻是「視線掃過遮蔽物角點」那條方程式的根。「情境演示」把一組解依時間畫出來；「就是要撞」沿每一列直接求出邊界；「設定」調整道路、遮蔽物與滑桿上下界。</p>
       <p>底圖：內政部國土測繪中心 2024 正射影像（政府資料開放授權）。道路：© OpenStreetMap 貢獻者。</p>
     </div>
   </div>
@@ -263,11 +293,12 @@ const DEFAULT={
   dt:-0.06,                                // 警車比機車晚進入路口的秒數（兩車都不反應時）
   A:{axis:2.0,lanes:3,nb:2,w:3.2},         // 光復路：中線 E 座標；南下車道在中線西側，北上在東側
   B:{theta:76,qE:2.0,qN:5.9,lanes:3,w:3.3},// 興德路西行：分隔島邊線通過 (qE,qN)
-  m:{lane:1,off:0,v:67.8,trig:"none",tt:-2,delay:1.6,act:"brake",dec:5,acc:3,vmax:100,L:1.9,W:0.7,eye:0.6},
-  p:{lane:1,off:0,v:87.4,trig:"none",tt:-2,delay:1.0,act:"brake",dec:7,acc:3,vmax:130,L:4.6,W:1.8,eye:2.0},
+  m:{pos:1.65,v:67.8,trig:"none",tt:-2,delay:1.6,act:"brake",dec:5,acc:3,vmax:100,L:1.9,W:0.7,eye:0.6},
+  p:{pos:1.6,v:87.4,trig:"none",tt:-2,delay:1.0,act:"brake",dec:7,acc:3,vmax:130,L:4.6,W:1.8,eye:2.0},
   occ:[
     {name:"東北角建物",on:true,pts:[[15.5,150],[15.5,45.6],[16.2,35.1],[21.7,30.2],[150,61.4],[150,150]]}
-  ]
+  ],
+  lim:{}                                   // 使用者改過的滑桿上下界：{參數 id: [下界, 上界]}
 };
 const clone=o=>JSON.parse(JSON.stringify(o));
 let S=clone(DEFAULT);
@@ -282,8 +313,10 @@ function geometry(s){
   const dA=[0,-1];                                   // 南下
   const th=s.B.theta*Math.PI/180;
   const dB=[-Math.sin(th),-Math.cos(th)];            // 西行，與南下夾角 = theta
-  const pA=add(add([s.A.axis,0],mul(rightN(dA),(s.p.lane-0.5)*s.A.w)),mul(leftN(dA),s.p.off));
-  const pB=add(add([s.B.qE,s.B.qN],mul(rightN(dB),(s.m.lane-0.5)*s.B.w)),mul(leftN(dB),s.m.off));
+  // 橫向位置：車輛中心距光復路中線（警車）或興德路分隔島邊線（機車）的距離，夾在路面內
+  const side=(v,road)=>Math.min(Math.max(v.pos,v.W/2),Math.max(v.W/2,road-v.W/2));
+  const pA=add([s.A.axis,0],mul(rightN(dA),side(s.p,s.A.lanes*s.A.w)));
+  const pB=add([s.B.qE,s.B.qN],mul(rightN(dB),side(s.m,s.B.lanes*s.B.w)));
   // 兩線交點 C
   const C=meet(pA,dA,pB,dB);
   // 路口邊線：警車碰到興德路西行車道外緣、機車碰到光復路東側路緣
@@ -592,21 +625,31 @@ function impact(r){
 }
 
 // ---------- 可掃描的參數 ----------
+// 所有數值參數：滑桿上下界的預設值、步進；axis 可當「就是要撞」的座標軸，veh 表示屬於該車的反應設定
 const PARAMS=[
-  {id:"dt",label:"到達路口時間差",unit:"s",min:-1.5,max:1.5},
-  {id:"m.v",label:"機車初速",unit:"km/h",min:10,max:110},
-  {id:"p.v",label:"警車初速",unit:"km/h",min:20,max:130},
-  {id:"m.delay",label:"機車反應延遲",unit:"s",min:0,max:3,veh:"m"},
-  {id:"p.delay",label:"警車反應延遲",unit:"s",min:0,max:3,veh:"p"},
-  {id:"m.dec",label:"機車減速度",unit:"m/s²",min:1,max:9,veh:"m"},
-  {id:"p.dec",label:"警車減速度",unit:"m/s²",min:1,max:9,veh:"p"},
-  {id:"m.acc",label:"機車加速度",unit:"m/s²",min:0.5,max:6,veh:"m"},
-  {id:"p.acc",label:"警車加速度",unit:"m/s²",min:0.5,max:6,veh:"p"},
-  {id:"B.theta",label:"兩路夾角",unit:"°",min:45,max:120},
-  {id:"m.off",label:"機車車道內橫移",unit:"m",min:-1.5,max:1.5},
-  {id:"p.off",label:"警車車道內橫移",unit:"m",min:-1.5,max:1.5}
+  {id:"dt",label:"到達路口時間差",unit:"s",min:-1.5,max:1.5,step:0.01,axis:1},
+  ...[["m","機車",10,110,0,9.9,1,3,0.4,1.2,0,3],["p","警車",20,130,0,9.6,3,7,1.4,2.6,0,5]].flatMap(([k,n,v0,v1,p0,p1,L0,L1,W0,W1,e0,e1])=>[
+    {id:k+".v",label:n+"初速",short:"初速",unit:"km/h",min:v0,max:v1,step:0.1,axis:1},
+    {id:k+".pos",label:n+"橫向位置",short:"橫向位置（距中線或分隔島）",unit:"m",min:p0,max:p1,step:0.05,axis:1},
+    {id:k+".tt",label:n+"觸發時刻",short:"觸發時刻",unit:"s",min:-5,max:1,step:0.01,veh:k},
+    {id:k+".delay",label:n+"反應延遲",short:"反應延遲",unit:"s",min:0,max:3,step:0.05,veh:k,axis:1},
+    {id:k+".dec",label:n+"減速度",short:"減速度",unit:"m/s²",min:1,max:9,step:0.1,veh:k,axis:1},
+    {id:k+".acc",label:n+"加速度",short:"加速度",unit:"m/s²",min:0.5,max:6,step:0.1,veh:k,axis:1},
+    {id:k+".vmax",label:n+"加速上限",short:"加速上限",unit:"km/h",min:20,max:200,step:1,veh:k},
+    {id:k+".L",label:n+"車長",short:"車長",unit:"m",min:L0,max:L1,step:0.05},
+    {id:k+".W",label:n+"車寬",short:"車寬",unit:"m",min:W0,max:W1,step:0.05},
+    {id:k+".eye",label:n+"眼睛距車頭",short:"眼睛距車頭",unit:"m",min:e0,max:e1,step:0.05}]),
+  {id:"B.theta",label:"兩路夾角",unit:"°",min:45,max:120,step:0.5,axis:1},
+  {id:"A.lanes",label:"光復路南下車道數",unit:"",min:1,max:6,step:1,int:1},
+  {id:"A.nb",label:"光復路北上車道數",unit:"",min:0,max:6,step:1,int:1},
+  {id:"A.w",label:"光復路車道寬",unit:"m",min:2.5,max:4.5,step:0.05},
+  {id:"B.lanes",label:"興德路西行車道數",unit:"",min:1,max:6,step:1,int:1},
+  {id:"B.w",label:"興德路車道寬",unit:"m",min:2.5,max:4.5,step:0.05},
+  {id:"A.axis",label:"光復路中線位置（東＋）",unit:"m",min:-10,max:10,step:0.1},
+  {id:"B.qN",label:"興德路分隔島邊線（北＋）",unit:"m",min:-5,max:15,step:0.1}
 ];
 const P=id=>PARAMS.find(p=>p.id===id);
+const lim=id=>(S.lim&&S.lim[id])||[P(id).min,P(id).max];
 function getP(s,id){const [a,b]=id.split(".");return b?s[a][b]:s[a];}
 function setP(s,id,v){const [a,b]=id.split(".");if(b) s[a][b]=v; else s[a]=v;}
 // 參數屬於設為「不反應」的車輛時，掃描不會有變化
@@ -692,92 +735,112 @@ function anyHit(base,id,x0,x1,N){
   return false;
 }
 
-// ---------- 參數表單 ----------
-const VEH_FIELDS=[
-  ["v","初速","km/h",0.1],
-  ["lane","車道","",1],["off","車道內橫移（左＋）","m",0.1],
-  ["trig","反應觸發","",null],["tt","觸發時刻","s",0.01],
-  ["delay","反應延遲","s",0.05],["act","反應動作","",null],
-  ["dec","減速度","m/s²",0.1],["acc","加速度","m/s²",0.1],
-  ["vmax","加速上限","km/h",1],["L","車長","m",0.1],
-  ["W","車寬","m",0.05],["eye","眼睛距車頭","m",0.1]
-];
-function field(id,label,unit,step,val,opts){
+// ---------- 參數表單：數值一律「滑桿＋數字框」，上下界在「設定」分頁調整 ----------
+// 數字框可以輸入滑桿範圍外的值，滑桿停在端點
+function slider(id,host){
+  const p=P(id), [lo,hi]=lim(id), wrap=document.createElement("div");wrap.className="f sl";wrap.dataset.id=id;
+  const lab=document.createElement("label");lab.htmlFor="in_"+id;lab.textContent=`${p.short||p.label}${p.unit?`（${p.unit}）`:""}`;
+  const row=document.createElement("div");row.className="slrow";
+  const r=document.createElement("input");r.type="range";r.min=lo;r.max=hi;r.step=p.step;r.value=getP(S,id);r.setAttribute("aria-label",p.label);
+  const n=document.createElement("input");n.type="number";n.id="in_"+id;n.step=p.step;n.value=getP(S,id);n.inputMode="decimal";
+  const note=document.createElement("div");note.className="hint slnote";note.textContent=sliderNote(id);
+  const set=(v,src)=>{
+    if(!isFinite(v)) return; if(p.int) v=Math.round(v);
+    setP(S,id,v); if(src!==r) r.value=v; if(src!==n) n.value=v;
+    for(const el of document.querySelectorAll(".sl")) el.querySelector(".slnote").textContent=sliderNote(el.dataset.id);
+    changed();
+  };
+  r.addEventListener("input",()=>set(Number(r.value),r));
+  n.addEventListener("input",()=>set(Number(n.value),n));
+  row.append(r,n);wrap.append(lab,row,note);host.appendChild(wrap);
+}
+// 橫向位置換算成車道：車道 1 是最內側
+function laneOf(v,w,n){return Math.min(n,Math.max(1,Math.floor(v.pos/w)+1));}
+function sliderNote(id){
+  const [g,f]=id.split(".");
+  if(f!=="pos") return "";
+  const w=g==="m"?S.B.w:S.A.w, n=g==="m"?S.B.lanes:S.A.lanes, lane=laneOf(S[g],w,n), d=(lane-0.5)*w-S[g].pos;
+  return `車道 ${lane}${lane===1?"（最內側）":lane===n?"（最外側）":""}，${Math.abs(d)<0.005?"置中":`偏${d>0?"左":"右"} ${Math.abs(d).toFixed(2)} m`}`;
+}
+function seg(k,f,label,opts,host){
   const wrap=document.createElement("div");wrap.className="f";
-  const lab=document.createElement("label");lab.htmlFor=id;lab.textContent=unit?`${label}（${unit}）`:label;
-  let el;
-  if(opts){el=document.createElement("select");for(const [v,t] of opts){const o=document.createElement("option");o.value=v;o.textContent=t;el.appendChild(o);}el.value=val;}
-  else{el=document.createElement("input");el.type="number";el.step=step;el.value=val;el.inputMode="decimal";}
-  el.id=id;wrap.append(lab,el);return {wrap,el};
-}
-function buildVeh(k,host){
-  host.innerHTML="";
-  for(const [f,label,unit,step] of VEH_FIELDS){
-    let opts=null;
-    if(f==="trig") opts=[["sight","看到對方"],["time","固定時刻"],["none","不反應"]];
-    if(f==="act") opts=[["brake","煞車"],["accel","加速"]];
-    if(f==="lane"){const n=(k==="m"?S.B:S.A).lanes;opts=Array.from({length:n},(_,i)=>[String(i+1),i===0?"1（最內側）":i===n-1?`${i+1}（最外側）`:String(i+1)]);}
-    const {wrap,el}=field(`${k}_${f}`,label,unit,step,String(S[k][f]),opts);
-    el.addEventListener("input",()=>{S[k][f]=(f==="trig"||f==="act")?el.value:Number(el.value);if(f==="lane")S[k][f]=Number(el.value);refreshVisibility();changed();});
-    host.appendChild(wrap);
+  const lab=document.createElement("span");lab.className="flab";lab.textContent=label;
+  const g=document.createElement("div");g.className="seg";g.setAttribute("role","radiogroup");g.setAttribute("aria-label",label);
+  for(const [v,t] of opts){
+    const b=document.createElement("button");b.type="button";b.textContent=t;b.setAttribute("role","radio");b.setAttribute("aria-checked",String(S[k][f]===v));
+    b.addEventListener("click",()=>{S[k][f]=v;buildVeh(k);changed();});
+    g.appendChild(b);
   }
-  refreshVisibility();
+  wrap.append(lab,g);host.appendChild(wrap);
 }
-function refreshVisibility(){
-  for(const k of ["m","p"]){
-    const q=S[k], show=(f,on)=>{const el=document.getElementById(`${k}_${f}`);if(el) el.parentElement.hidden=!on;};
-    show("tt",q.trig==="time"); show("delay",q.trig!=="none"); show("act",q.trig!=="none");
-    show("dec",q.trig!=="none"&&q.act==="brake"); show("acc",q.trig!=="none"&&q.act==="accel"); show("vmax",q.trig!=="none"&&q.act==="accel");
+function buildVeh(k){
+  const host=document.getElementById(k==="m"?"pm":"pp"), q=S[k];host.innerHTML="";
+  slider(k+".v",host);slider(k+".pos",host);
+  seg(k,"trig","反應觸發",[["sight","看到對方"],["time","固定時刻"],["none","不反應"]],host);
+  if(q.trig==="time") slider(k+".tt",host);
+  if(q.trig!=="none"){
+    slider(k+".delay",host);
+    seg(k,"act","反應動作",[["brake","煞車"],["accel","加速"]],host);
+    if(q.act==="brake") slider(k+".dec",host); else {slider(k+".acc",host);slider(k+".vmax",host);}
   }
+  slider(k+".L",host);slider(k+".W",host);slider(k+".eye",host);
 }
-const ROAD_FIELDS=[
-  ["A","lanes","光復路南下車道數","",1],["A","nb","光復路北上車道數","",1],["A","w","光復路車道寬","m",0.05],["A","axis","光復路中線位置（東＋）","m",0.1],
-  ["B","theta","兩路夾角","°",0.5],["B","lanes","興德路西行車道數","",1],["B","w","興德路車道寬","m",0.05],
-  ["B","qN","興德路分隔島邊線（北＋）","m",0.1]
-];
 function buildRoad(){
-  const host=document.getElementById("proad");host.innerHTML="";
-  for(const [g,f,label,unit,step] of ROAD_FIELDS){
-    const {wrap,el}=field(`r_${g}_${f}`,label,unit,step,String(S[g][f]));
-    el.addEventListener("input",()=>{
-      let v=Number(el.value);
-      if(f==="lanes"){v=Math.max(1,Math.min(6,Math.round(v)));S[g][f]=v;
-        const k=g==="A"?"p":"m"; if(S[k].lane>v) S[k].lane=v; buildVeh(k,document.getElementById(k==="m"?"pm":"pp"));}
-      else if(f==="nb") S[g][f]=Math.max(0,Math.min(6,Math.round(v)));
-      else if(f==="theta") S[g][f]=Math.max(20,Math.min(160,v));
-      else S[g][f]=v;
-      changed();
-    });
-    host.appendChild(wrap);
-  }
+  const host=document.getElementById("proad"), al=document.getElementById("palign");host.innerHTML="";al.innerHTML="";
+  for(const id of ["B.theta","A.lanes","A.nb","A.w","B.lanes","B.w"]) slider(id,host);
+  for(const id of ["A.axis","B.qN"]) slider(id,al);
 }
 function buildOcc(){
   const host=document.getElementById("occlist");host.innerHTML="";
   S.occ.forEach((o,i)=>{
     const row=document.createElement("div");row.className="occ";
     const cb=document.createElement("input");cb.type="checkbox";cb.checked=o.on;cb.id=`occ_${i}`;
-    const lab=document.createElement("span");lab.textContent=`${o.name}（${o.pts.length} 個頂點）`;
+    const lab=document.createElement("label");lab.htmlFor=cb.id;lab.textContent=`${o.name}（${o.pts.length} 個頂點）`;
     const del=document.createElement("button");del.textContent="刪除";del.setAttribute("aria-label",`刪除${o.name}`);
     cb.addEventListener("change",()=>{o.on=cb.checked;changed();});
     del.addEventListener("click",()=>{S.occ.splice(i,1);buildOcc();changed();});
     row.append(cb,lab,del);host.appendChild(row);
   });
 }
-function syncDt(){document.getElementById("dt_r").value=S.dt;document.getElementById("dt_n").value=S.dt;}
+// 滑桿上下界：也是「就是要撞」座標軸的預設範圍
+function buildLim(){
+  const host=document.getElementById("plim");
+  host.innerHTML=`<table><thead><tr><th>參數</th><th>下界</th><th>上界</th></tr></thead><tbody>${PARAMS.map(p=>{const [a,b]=lim(p.id);
+    return `<tr><td>${p.label}${p.unit?`（${p.unit}）`:""}</td>${[a,b].map((v,k)=>`<td><input type="number" step="any" data-id="${p.id}" data-k="${k}" value="${v}" aria-label="${p.label}${k?"上界":"下界"}"></td>`).join("")}</tr>`;}).join("")}</tbody></table>`;
+  for(const inp of host.querySelectorAll("input")) inp.addEventListener("change",()=>{
+    const id=inp.dataset.id, k=+inp.dataset.k, L=[...lim(id)], v=Number(inp.value);
+    L[k]=v;
+    if(!isFinite(v)||!(L[1]>L[0])){inp.value=lim(id)[k];return;}
+    S.lim={...S.lim,[id]:L};limChanged(id);
+  });
+}
+function limChanged(id){
+  syncDt();buildVeh("m");buildVeh("p");buildRoad();
+  for(const a of ["hx","hy"]) if(!id||document.getElementById(a).value===id) axisDefaults(a,a+"0",a+"1");
+  changed();
+}
+function syncDt(){
+  const [lo,hi]=lim("dt");
+  for(const id of ["dt_r","dt_n"]){const el=document.getElementById(id);el.value=S.dt;if(id==="dt_r"){el.min=lo;el.max=hi;}}
+}
 for(const id of ["dt_r","dt_n"]) document.getElementById(id).addEventListener("input",e=>{
   const v=Number(e.target.value); if(!isFinite(v)) return;
   S.dt=v; document.getElementById(id==="dt_r"?"dt_n":"dt_r").value=v; changed();
 });
-function buildAll(){syncDt();buildVeh("m",document.getElementById("pm"));buildVeh("p",document.getElementById("pp"));buildRoad();buildOcc();}
+function buildAll(){syncDt();buildVeh("m");buildVeh("p");buildRoad();buildOcc();buildLim();}
 
-// ---------- 分享碼（base64url，只含 A–Z a–z 0–9 - _） ----------
-function encode(s){const b=new TextEncoder().encode(JSON.stringify(s));let bin="";b.forEach(x=>bin+=String.fromCharCode(x));return btoa(bin).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");}
+// ---------- 分享連結：# 後面是場地、情境與滑桿上下界（base64url） ----------
+const ARTIFACT_URL="https://claude.ai/artifact/4MJJAZNct8C77i2b4DFxzv", SHARE_VER=2;
+function encode(s){const b=new TextEncoder().encode(JSON.stringify({ver:SHARE_VER,...s}));let bin="";b.forEach(x=>bin+=String.fromCharCode(x));return btoa(bin).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");}
 function decode(c){c=c.trim().replace(/^#/,"").replace(/-/g,"+").replace(/_/g,"/");const bin=atob(c);const b=Uint8Array.from(bin,x=>x.charCodeAt(0));return JSON.parse(new TextDecoder().decode(b));}
+const shareLink=()=>`${ARTIFACT_URL}#${encode(S)}`;
 function adopt(obj){
+  if(obj.ver!==SHARE_VER) throw new Error("unsupported");
   const s=clone(DEFAULT);
   for(const g of ["A","B","m","p"]) if(obj[g]) Object.assign(s[g],obj[g]);
   if(typeof obj.dt==="number") s.dt=obj.dt;
   if(Array.isArray(obj.occ)) s.occ=obj.occ;
+  if(obj.lim&&typeof obj.lim==="object") s.lim=obj.lim;
   S=s;buildAll();changed();
 }
 
@@ -796,9 +859,9 @@ function line(a,b){const A=W2S(a),B=W2S(b);ctx.beginPath();ctx.moveTo(A[0],A[1])
 function drawRoads(G){
   // 車道帶：光復路南下（交點以北 70 m）、興德路西行（交點以東 70 m）
   const strips=[
-    {base:[S.A.axis,0],d:G.dA,n:S.A.lanes,w:S.A.w,from:-70,to:8,sel:S.p.lane,col:css("--police")},
+    {base:[S.A.axis,0],d:G.dA,n:S.A.lanes,w:S.A.w,from:-70,to:8,sel:laneOf(S.p,S.A.w,S.A.lanes),col:css("--police")},
     {base:[S.A.axis,0],d:G.dA,n:S.A.nb,w:S.A.w,from:-70,to:8,sel:0,col:css("--police"),flip:true},
-    {base:[S.B.qE,S.B.qN],d:G.dB,n:S.B.lanes,w:S.B.w,from:-75,to:8,sel:S.m.lane,col:css("--moto")}
+    {base:[S.B.qE,S.B.qN],d:G.dB,n:S.B.lanes,w:S.B.w,from:-75,to:8,sel:laneOf(S.m,S.B.w,S.B.lanes),col:css("--moto")}
   ];
   // 讓車道帶的起訖以交點為準
   for(const st of strips){
@@ -917,7 +980,7 @@ function render(){
   host.innerHTML=vis.map(([t,l,c])=>`<span style="left:${(t-tStart)/(tEnd2-tStart)*100}%;color:${c}" title="${l} ${t.toFixed(3)} s"></span>`).join("");
   document.getElementById("tlist").innerHTML=vis.map(([t,l,c])=>`<span><i style="background:${c}"></i>${l} <b>${t.toFixed(2)}</b></span>`).join("");
   document.getElementById("tnow").textContent=`t = ${tCur.toFixed(3)} s`;
-  document.getElementById("code").value=encode(S);
+  document.getElementById("link").value=shareLink();
   draw();
 }
 
@@ -975,12 +1038,10 @@ document.getElementById("occedit").onclick=e=>{editOcc=!editOcc;e.target.textCon
 document.getElementById("occadd").onclick=()=>{const c=[view.cx,view.cy];S.occ.push({name:`遮蔽物 ${S.occ.length+1}`,on:true,pts:[[c[0]-2,c[1]-2],[c[0]+2,c[1]-2],[c[0]+2,c[1]+2],[c[0]-2,c[1]+2]]});buildOcc();if(!editOcc)document.getElementById("occedit").click();changed();};
 document.getElementById("occreset").onclick=()=>{S.occ=clone(DEFAULT.occ);buildOcc();changed();};
 document.getElementById("reset").onclick=()=>{S=clone(DEFAULT);buildAll();fit();changed();document.getElementById("sharemsg").textContent="已還原為事故預設。";};
-document.getElementById("copy").onclick=async()=>{const ta=document.getElementById("code");
-  try{await navigator.clipboard.writeText(ta.value);document.getElementById("sharemsg").textContent="已複製情境碼。";}
-  catch{ta.focus();ta.select();document.getElementById("sharemsg").textContent="無法直接複製，已選取情境碼，請手動複製。";}};
-document.getElementById("load").onclick=()=>{try{adopt(decode(document.getElementById("paste").value));document.getElementById("sharemsg").textContent="已載入情境。";}
-  catch{document.getElementById("sharemsg").textContent="情境碼無法解讀，請確認是完整複製的內容。";}};
-
+document.getElementById("copy").onclick=async()=>{const el=document.getElementById("link"), msg=document.getElementById("sharemsg");
+  try{await navigator.clipboard.writeText(el.value);msg.textContent="已複製分享連結。";}
+  catch{el.focus();el.select();msg.textContent="無法直接複製，已選取連結，請手動複製。";}};
+document.getElementById("limreset").onclick=()=>{S.lim={};buildLim();limChanged(null);};
 // ---------- 相平面：橫軸機車車頭位置 a、縱軸警車車頭位置 b ----------
 const pcv=document.getElementById("ph"), pctx=pcv.getContext("2d"), PMARG={l:48,r:12,t:12,b:36};
 let PH=null; // 依情境快取：顯示範圍、可視區域
@@ -1056,8 +1117,8 @@ function drawPhase(){
 const TYPE_LABEL=["錯開","機車車頭撞警車側面","警車車頭撞機車側面","車頭角對角"];
 const typeColor=t=>[css("--chip"),css("--bad"),css("--hit2"),css("--hit3")][t];
 const sleep=()=>new Promise(r=>setTimeout(r,0));
-function fillSelect(id,val){const el=document.getElementById(id);el.innerHTML=PARAMS.map(p=>`<option value="${p.id}">${p.label}（${p.unit}）</option>`).join("");el.value=val;}
-function axisDefaults(sel,a,b){const p=P(document.getElementById(sel).value);document.getElementById(a).value=p.min;document.getElementById(b).value=p.max;}
+function fillSelect(id,val){const el=document.getElementById(id);el.innerHTML=PARAMS.filter(p=>p.axis).map(p=>`<option value="${p.id}">${p.label}（${p.unit}）</option>`).join("");el.value=val;}
+function axisDefaults(sel,a,b){const [lo,hi]=lim(document.getElementById(sel).value);document.getElementById(a).value=lo;document.getElementById(b).value=hi;}
 fillSelect("hx","dt");fillSelect("hy","m.v");
 axisDefaults("hx","hx0","hx1");axisDefaults("hy","hy0","hy1");
 for(const id of ["hx","hy"]) document.getElementById(id).addEventListener("change",()=>{axisDefaults(id,id+"0",id+"1");crashChanged();});
@@ -1079,7 +1140,9 @@ function crashChanged(){
 }
 async function runCrash(){
   const gen=++crashGen;
-  if(!RG||!RG.done||RG.key!==regionKey()) if(!await runRegion(gen)) return;
+  if(!RG||!RG.done||RG.key!==regionKey()){if(!await runRegion(gen)) return;}
+  else if(!RG.neverDone) await runNever(gen,RG);
+  if(gen!==crashGen) return;
   const k=sigWithout(S,["dt","m.v","m.delay","m.dec"]);
   if(k!==safeKey&&await runSafe(gen)) safeKey=k;
 }
@@ -1102,14 +1165,47 @@ async function runRegion(gen){
     }
   }
   H.done=true;RG=H;
-  // 各型態面積：相鄰兩列的區段寬度取平均
-  const area=[0,0,0,0];
-  for(let j=0;j+1<n;j++) for(const r of [rows[j],rows[j+1]]) for(const g of r.segs) area[g.type]+=(g.x1-g.x0)/(x1-x0)/(n-1)/2;
-  const hitA=area[1]+area[2]+area[3], notes=[xId,yId].filter(id=>inert(id,S)).map(id=>P(id).label);
-  msg.textContent=`完成（${((performance.now()-t0)/1000).toFixed(1)} s），會撞的範圍占整張圖 ${(hitA*100).toFixed(1)}%。`+(notes.length?` 注意：${notes.join("、")}所屬的車設為不反應，這個軸不會有變化。`:"");
-  document.getElementById("hlegend").innerHTML=[1,2,3].map(t=>`<span><i style="background:${typeColor(t)}"></i>${TYPE_LABEL[t]} <b>${(area[t]*100).toFixed(1)}%</b></span>`).join("")+`<span><i style="background:${typeColor(0)};outline:1px solid var(--line)"></i>錯開</span>`;
+  const notes=[xId,yId].filter(id=>inert(id,S)).map(id=>P(id).label);
+  msg.textContent=`完成（${((performance.now()-t0)/1000).toFixed(1)} s）。`+(notes.length?` 注意：${notes.join("、")}所屬的車設為不反應，這個軸不會有變化。`:"");
+  document.getElementById("hlegend").innerHTML=[1,2,3,0].map(t=>`<span><i style="background:${typeColor(t)};${t?"":"outline:1px solid var(--line)"}"></i>${TYPE_LABEL[t]}</span>`).join("");
   drawRegion();buildEq();
+  await runNever(gen,H);
   return true;
+}
+// 必定不會碰撞：每個座標軸上「不管另一軸是多少都不會撞」的範圍。
+// 先用各列結果粗分，再沿另一軸求解有沒有會撞的點，二分出邊界
+async function runNever(gen,H){
+  const out=document.getElementById("hnever"), base=clone(S), rows=H.rows;
+  out.textContent="計算必定不會碰撞的範圍…";
+  const xs=Array.from({length:401},(_,i)=>H.x0+(H.x1-H.x0)*i/400);
+  const axes=[
+    {id:H.xId,a0:H.x0,a1:H.x1,oid:H.yId,o0:H.y0,o1:H.y1,coarse:xs.map(x=>[x,rows.some(r=>r.segs.some(g=>x>=g.x0&&x<=g.x1))])},
+    {id:H.yId,a0:H.y0,a1:H.y1,oid:H.xId,o0:H.x0,o1:H.x1,coarse:rows.map(r=>[r.y,r.segs.length>0])}
+  ];
+  const lines=[];
+  for(const A of axes){
+    const hit=v=>{const w=clone(base);setP(w,A.id,v);return anyHit(w,A.oid,A.o0,A.o1,160);};
+    let state=A.coarse[0][1], from=A.a0; const free=[];
+    for(let i=1;i<A.coarse.length;i++){
+      if(A.coarse[i][1]===A.coarse[i-1][1]) continue;
+      let lo=A.coarse[i-1][0],hi=A.coarse[i][0];const s0=A.coarse[i-1][1];
+      for(let k=0;k<24;k++){const m=(lo+hi)/2;if(hit(m)===s0) lo=m; else hi=m;}
+      const c=(lo+hi)/2; if(!state) free.push([from,c]); state=!state; from=c;
+      await sleep(); if(gen!==crashGen) return;
+    }
+    if(!state) free.push([from,A.a1]);
+    lines.push(neverText(A,free));
+  }
+  out.innerHTML=lines.map(t=>`<div>${t}</div>`).join("");H.neverDone=true;
+}
+function neverText(A,free){
+  const p=P(A.id), o=P(A.oid), d=Math.max(0,Math.min(6,4-Math.floor(Math.log10(A.a1-A.a0)))), f=v=>v.toFixed(d);
+  const od=Math.max(0,Math.min(6,4-Math.floor(Math.log10(A.o1-A.o0))));
+  const cond=`（${o.label}在 ${A.o0.toFixed(od)}～${A.o1.toFixed(od)} ${o.unit} 內，其他參數照目前情境）`;
+  if(!free.length) return `<b>${p.label}</b>：圖上範圍內沒有必定不會碰撞的區段${cond}`;
+  if(free.length===1&&free[0][0]===A.a0&&free[0][1]===A.a1) return `<b>${p.label}</b>在 ${f(A.a0)}～${f(A.a1)} ${p.unit} 內都不會碰撞${cond}`;
+  const parts=free.map(([a,b])=>a===A.a0?`< ${f(b)}`:b===A.a1?`> ${f(a)}`:`介於 ${f(a)}～${f(b)}`);
+  return `<b>${p.label}</b> ${parts.join(" 或 ")} ${p.unit} 必定不會碰撞${cond}`;
 }
 function drawRegion(){
   const r=hcv.getBoundingClientRect(), dpr=window.devicePixelRatio||1;
@@ -1232,17 +1328,21 @@ async function runSafe(gen){
 }
 
 // ---------- 分頁 ----------
-const TABS=["demo","crash"];
+// 地圖在「情境演示」與「設定」之間共用同一個元素；頂點只能在「設定」編輯
+const TABS=["demo","crash","set"];
 function selectTab(k,focus){
   for(const t of TABS){const on=t===k, b=document.getElementById("tab_"+t);
     b.setAttribute("aria-selected",String(on));b.tabIndex=on?0:-1;document.getElementById("pane_"+t).hidden=!on;}
+  if(k!=="set"&&editOcc) document.getElementById("occedit").click();
+  if(k!=="crash"){const slot=document.getElementById("slot_"+k),mw=document.getElementById("mapwrap");if(mw.parentElement!==slot) slot.appendChild(mw);}
+  document.querySelector(".app").classList.toggle("solo",k==="set");
   if(focus) document.getElementById("tab_"+k).focus();
   try{localStorage.setItem("crash-sim-tab",k);}catch{}
   if(k==="crash") crashChanged();
 }
 for(const t of TABS){const b=document.getElementById("tab_"+t);
   b.addEventListener("click",()=>selectTab(t));
-  b.addEventListener("keydown",e=>{if(e.key!=="ArrowLeft"&&e.key!=="ArrowRight") return;e.preventDefault();selectTab(TABS[(TABS.indexOf(t)+1)%TABS.length],true);});}
+  b.addEventListener("keydown",e=>{const d=e.key==="ArrowRight"?1:e.key==="ArrowLeft"?-1:0;if(!d) return;e.preventDefault();selectTab(TABS[(TABS.indexOf(t)+d+TABS.length)%TABS.length],true);});}
 
 // ---------- 啟動 ----------
 buildAll();
