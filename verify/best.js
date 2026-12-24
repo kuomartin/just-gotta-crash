@@ -41,3 +41,14 @@ function rand(){
   const ds=ref.map(p=>{let d=Infinity;for(const c of R.curves) for(let k=0;k+1<c.length;k++) d=Math.min(d,segd(p,c[k],c[k+1]));return d;});
   console.log(`3. 機車最有利、看到才反應（初速×反應延遲）：追蹤 ${(tt/1000).toFixed(2)} s，${R.curves.length} 條邊界；基準 ${ref.length} 個邊界點，偏差最大 ${ds.length?Math.max(...ds).toFixed(2):"—"} px、超過 1 px 的 ${ds.filter(d=>d>1).length} 個`);
 })();
+// 4. 曾出錯的情境：機車最有利、警車看到才煞車、精細度高、平行切分。抽查填色與全面搜尋是否一致（離邊界 2 px 內不計）
+(async()=>{
+  const s=clone(DEFAULT);Object.assign(s.m,{trig:"sight",act:"best",dec:5,acc:3,delay:1.6});Object.assign(s.p,{trig:"sight",act:"brake",delay:1,dec:7});s.dt=0.16;
+  const X=[0,3],Y=[10,110],W=512,H=310.5;
+  const R=await solveAny(s,"m.delay","m.v",X,Y,{W,H,tol:0.5,edgeN:80,gridN:12,scan:2},async()=>{},undefined,7);
+  const filled=(x,y)=>{const sp=R.spans.reduce((b,r)=>Math.abs(r.y-y)<Math.abs(b.y-y)?r:b);return sp.row.some(([a,b])=>x>=a&&x<=b);};
+  const dist=(x,y)=>{let d=Infinity;for(const c of R.curves) for(let k=0;k+1<c.length;k++){const a=c[k],b=c[k+1],ab=[b.x-a.x,b.y-a.y],l=ab[0]*ab[0]+ab[1]*ab[1],u=l?Math.max(0,Math.min(1,((x-a.x)*ab[0]+(y-a.y)*ab[1])/l)):0;d=Math.min(d,Math.hypot(x-a.x-u*ab[0],y-a.y-u*ab[1]));}return d;};
+  let n=0,bad=0;
+  for(let i=0;i<200;i++){const x=rnd(0,W),y=rnd(0,H);if(dist(x,y)<2) continue;n++;const w=clone(s);setP(w,"m.delay",3*x/W);setP(w,"m.v",10+100*y/H);if((globalPhi(w).Phi>=0)!==filled(x,y)) bad++;}
+  console.log(`4. 曾出錯的情境（精細度高、平行切分）：${R.curves.length} 條邊界；抽查 ${n} 點，填色與全面搜尋不一致 ${bad} 點`);
+})();

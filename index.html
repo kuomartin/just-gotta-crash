@@ -1053,6 +1053,8 @@ async function solveAny(base,xId,yId,X,Y,opt,tick,exec=localExec,par=1){
   const acc=g=>{stat.evals++;if(!g.shift){stat.D0=Math.min(stat.D0,g.D0);stat.D1=Math.max(stat.D1,g.D1);if(g.capped) stat.capped=true;}else stat.shift=true;};
   const tr={h0:opt.tol*8,hMin:opt.tol/2,hMax:opt.tol*24,tol:opt.tol,maxTurn:0.25,globalEvery:6,maxSteps:6000,cell:Math.max(2,opt.tol*6)};
   const near=(p,q,d)=>Math.hypot(p[0]-q[0],p[1]-q[1])<d, D=Math.max(3,tr.h0);
+  // 點到折線的距離（折線頂點間距可達十幾 px，只比頂點不夠）
+  const distC=(p,c)=>{let d=Infinity;for(let k=0;k+1<c.length;k++){const a=c[k],b=c[k+1],ab=[b.x-a.x,b.y-a.y],l=ab[0]*ab[0]+ab[1]*ab[1],u=l?Math.max(0,Math.min(1,((p[0]-a.x)*ab[0]+(p[1]-a.y)*ab[1])/l)):0;d=Math.min(d,Math.hypot(p[0]-a.x-u*ab[0],p[1]-a.y-u*ab[1]));}return c.length===1?Math.hypot(p[0]-c[0].x,p[1]-c[0].y):d;};
   // 圖框（底→右→頂→左，含四個角）與圖內稀疏格點一起全面搜尋
   const N=opt.edgeN, M=opt.gridN, per=[], corners=[[0,0],[W,0],[W,H],[0,H]], node=[];
   for(let e=0;e<4;e++){const A=corners[e],B=corners[(e+1)%4];for(let i=0;i<N;i++){const t=i/N;per.push({x:A[0]+(B[0]-A[0])*t,y:A[1]+(B[1]-A[1])*t,e});}}
@@ -1065,7 +1067,14 @@ async function solveAny(base,xId,yId,X,Y,opt,tick,exec=localExec,par=1){
   // 圖框上變號處二分出起點，各自追蹤；兩條起點互為終點的是同一條邊界，只留一條
   const inward=[[0,1],[-1,0],[0,-1],[1,0]], pairs=[];
   for(let i=0;i<per.length;i++){const a=per[i],b=per[(i+1)%per.length];if(a.hit!==b.hit) pairs.push({a,b,e:a.e});}
-  const starts=await Promise.all(pairs.map(pr=>exec("bisect",{...ctx,a:[pr.a.x,pr.a.y],b:[pr.b.x,pr.b.y],sa:pr.a.hit,dt:pr.a.hit?pr.a.dt:pr.b.dt}).then(r=>({...r,e:pr.e}))));
+  // 起點二分用的是局部搜尋，可能收斂到錯誤的時間差分支；用全面搜尋確認起點兩側確實一邊會撞、一邊不會撞
+  const sideOK=async(list)=>{
+    if(!list.length) return [];
+    const q=list.flatMap(o=>{const u=sub(o.b,o.a),n=Math.hypot(...u)||1,d=mul(u,1.5/n);return [sub(o.p,d),add(o.p,d)];});
+    const g=await exec("global",{...ctx,pts:q});g.forEach(acc);
+    return list.filter((o,k)=>(g[2*k].Phi>=0)===o.sa&&(g[2*k+1].Phi>=0)!==o.sa);
+  };
+  const starts=await sideOK(await Promise.all(pairs.map(pr=>exec("bisect",{...ctx,a:[pr.a.x,pr.a.y],b:[pr.b.x,pr.b.y],sa:pr.a.hit,dt:pr.a.hit?pr.a.dt:pr.b.dt}).then(r=>({...r,e:pr.e,a:[pr.a.x,pr.a.y],b:[pr.b.x,pr.b.y],sa:pr.a.hit})))));
   let traced=0;
   const raw=await Promise.all(starts.map(s=>exec("trace",{...ctx,p0:s.p,dt0:s.dt,dir0:inward[s.e],tr}).then(async c=>{traced++;await tick(0.5+0.4*traced/Math.max(1,starts.length));return c;})));
   const curves=[];
@@ -1076,10 +1085,20 @@ async function solveAny(base,xId,yId,X,Y,opt,tick,exec=localExec,par=1){
   for(let j=1;j<=M;j++) for(let i=1;i<=M;i++) for(const [dj,di] of [[0,1],[1,0]]){
     const A=node[j][i],B=node[j+dj]&&node[j+dj][i+di]; if(!B||A.hit===B.hit) continue;
     if(crosses([A.x,A.y],[B.x,B.y])) continue;
-    const r=await exec("bisect",{...ctx,a:[A.x,A.y],b:[B.x,B.y],sa:A.hit,dt:A.hit?A.dt:B.dt});
+    const r0=await exec("bisect",{...ctx,a:[A.x,A.y],b:[B.x,B.y],sa:A.hit,dt:A.hit?A.dt:B.dt});
+    if(curves.some(c=>distC(r0.p,c)<3)) continue;
+    const [r]=await sideOK([{...r0,a:[A.x,A.y],b:[B.x,B.y],sa:A.hit}]); if(!r) continue;
     const [c1,c2]=await Promise.all([[1,0],[-1,0]].map(d=>exec("trace",{...ctx,p0:r.p,dt0:r.dt,dir0:d,tr})));
     curves.push(c1);const e=c1[c1.length-1];if(!(c1.length>8&&near([e.x,e.y],r.p,1e-9))) curves.push(c2);
   }
+  // 追蹤結果把關：抽幾個點，沿法線兩側各 2 px 全面搜尋，多數點兩側同號的曲線不是真的邊界（走到錯誤的時間差分支）；
+  // 再刪掉和較長曲線重疊的重複曲線。掃描線填色靠穿越次數切換，多一條假曲線或重複曲線就會整列填錯
+  const probe=[];
+  curves.forEach((c,ci)=>{const n=c.length;if(n<3) return;for(let k=1;k<=Math.min(6,n-2);k++){const i=Math.round(k*(n-1)/(Math.min(6,n-2)+1)),a=c[i-1],b=c[i+1],t=[b.x-a.x,b.y-a.y],tn=Math.hypot(...t)||1,nv=[-t[1]/tn*2,t[0]/tn*2];probe.push({ci,p:[c[i].x+nv[0],c[i].y+nv[1]],q:[c[i].x-nv[0],c[i].y-nv[1]]});}});
+  if(probe.length){const g=await exec("global",{...ctx,pts:probe.flatMap(o=>[o.p,o.q])});g.forEach(acc);probe.forEach((o,k)=>o.ok=(g[2*k].Phi>=0)!==(g[2*k+1].Phi>=0));}
+  const good=curves.filter((c,ci)=>{const ps=probe.filter(o=>o.ci===ci);return c.length>=3&&ps.filter(o=>o.ok).length>=0.75*ps.length;}).sort((a,b)=>b.length-a.length), kept=[];
+  for(const c of good){const dup=kept.some(k=>c.filter(q=>distC([q.x,q.y],k)<1.5).length>=0.8*c.length);if(!dup) kept.push(c);}
+  curves.length=0;curves.push(...kept);
   // 掃描線填色：左邊框的狀態由角落與左邊框上的起點決定，沿線遇到邊界就切換
   const leftStarts=starts.filter(s=>s.e===3).map(s=>s.p[1]).sort((a,b)=>a-b), base0=per[0].hit, spans=[], sl=opt.scan;
   for(let yy=sl/2;yy<H;yy+=sl){
