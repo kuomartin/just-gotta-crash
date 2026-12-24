@@ -1818,7 +1818,7 @@ function hoverLines(h){
   const head=`${P(RG.xId).label} ${h.x.toFixed(2)} ${P(RG.xId).unit}、${P(RG.yId).label} ${h.y.toFixed(2)} ${P(RG.yId).unit}`;
   if(RG.mode==="any"){
     const {g,iv}=hitIntervals(w);
-    if(!(g.Phi>=0)) return [head,"任何時間差都不撞",...avoidLine(w)];
+    if(!(g.Phi>=0)) return [head,hasBest(w)?"任何時間差都有辦法不撞":"任何時間差都不撞",...avoidLine(w)];
     const ww=clone(w);ww.dt=g.dt;
     return [head,`最危險的時間差 ${g.dt.toFixed(2)} s：${impact(analyze(ww)).text}`,`會撞的時間差 ${iv.map(([a,b])=>`${a.toFixed(2)}～${b.toFixed(2)}`).join("、")||"—"} s`,...avoidLine(w,true)];
   }
@@ -1931,7 +1931,7 @@ async function runAny(gen,s=S,bg=false){
   Hr.ui={msg:(isFinite(st.D0)?`時間差範圍自動取 ${st.D0.toFixed(1)}～${st.D1.toFixed(1)} s。`:"這組設定下時間差只讓軌跡平移，不必限制範圍。")
     +(st.capped?" 有些點在 ±30 s 的範圍邊緣仍會撞，多半是一方停在對方路徑上、另一方很晚才到。":"")
     +(s.p.trig==="none"?" 警車不反應，結果包含機車停住後被晚到的警車撞上的情況。":""),
-    legend:`<span><i style="background:${typeColor(1)}"></i>範圍內某個時間差會撞</span><span><i style="background:${typeColor(0)};outline:1px solid var(--line)"></i>任何時間差都不撞</span>`};
+    legend:`<span><i style="background:${typeColor(1)}"></i>範圍內某個時間差會撞</span><span><i style="background:${typeColor(0)};outline:1px solid var(--line)"></i>${hasBest(s)?"任何時間差都有辦法不撞":"任何時間差都不撞"}</span>`};
   Hr.ui.never=anyNever(Hr);Hr.sec=(performance.now()-t0)/1000;
   if(!bg) applyResult(Hr);
   return Hr;
