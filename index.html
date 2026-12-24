@@ -108,6 +108,8 @@ canvas#ph{display:block;width:100%;height:100%}
 #plim td,#plim th{text-align:left}
 #proad,#palign{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px 24px}
 #plim input{width:7em;background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:3px 6px;font-family:var(--mono)}
+.axrow{display:grid;grid-template-columns:minmax(0,2fr) repeat(3,minmax(0,1fr));gap:8px 10px;align-items:end}
+@media (max-width:520px){.axrow{grid-template-columns:1fr 1fr}.axrow .f:first-child{grid-column:1/-1}}
 #hnever{display:flex;flex-direction:column;gap:4px;font-size:13px}
 .app.solo{grid-template-columns:minmax(0,1fr)}
 #slot_set .mapwrap{max-height:70vh}
@@ -182,14 +184,16 @@ canvas#ph{display:block;width:100%;height:100%}
       <section class="card stack" aria-labelledby="hm_h">
         <h2 id="hm_h">碰撞區域</h2>
         <p class="hint">任選兩個參數當座標軸，預設範圍是「設定」裡的滑桿上下界，其他參數沿用右側的目前情境。這裡不做模擬：每一列直接解出會撞與錯開的邊界，精度約為橫軸範圍的十億分之一。參數一改就自動重算。</p>
-        <div class="axes">
+        <div class="axrow">
           <div class="f"><label for="hx">橫軸</label><select id="hx"></select></div>
           <div class="f"><label for="hx0">最小</label><input id="hx0" type="number" step="any"></div>
           <div class="f"><label for="hx1">最大</label><input id="hx1" type="number" step="any"></div>
+        </div>
+        <div class="axrow">
           <div class="f"><label for="hy">縱軸</label><select id="hy"></select></div>
           <div class="f"><label for="hy0">最小</label><input id="hy0" type="number" step="any"></div>
           <div class="f"><label for="hy1">最大</label><input id="hy1" type="number" step="any"></div>
-          <div class="f"><label for="hres">縱軸列數</label><select id="hres"><option value="60">60</option><option value="120" selected>120</option><option value="240">240</option></select></div>
+          <div class="f"><label for="hres">縱軸列數</label><input id="hres" type="number" min="10" max="1000" step="10" value="120" inputmode="numeric"></div>
         </div>
         <p class="hint" id="hmsg"></p>
         <div class="hmwrap"><canvas id="hm" aria-label="碰撞區域圖"></canvas></div>
@@ -1148,7 +1152,7 @@ async function runCrash(){
 }
 async function runRegion(gen){
   const v=id=>document.getElementById(id).value, num=id=>Number(v(id)), msg=document.getElementById("hmsg");
-  const xId=v("hx"), yId=v("hy"), x0=num("hx0"), x1=num("hx1"), y0=num("hy0"), y1=num("hy1"), n=num("hres");
+  const xId=v("hx"), yId=v("hy"), x0=num("hx0"), x1=num("hx1"), y0=num("hy0"), y1=num("hy1"), n=Math.max(10,Math.min(1000,Math.round(num("hres")||120)));
   if(xId===yId){msg.textContent="橫軸與縱軸請選不同的參數。";return false;}
   if(!(x1>x0&&y1>y0)){msg.textContent="最大值要大於最小值。";return false;}
   const base=clone(S), rows=new Array(n), t0=performance.now();
@@ -1164,6 +1168,16 @@ async function runRegion(gen){
       await sleep();if(gen!==crashGen) return false;last=performance.now();
     }
   }
+  // 區間出現、消失或型態改變的兩列之間補列，直到間距約小於一個像素，邊界才不會呈階梯狀
+  const list=rows.slice(), minDy=(y1-y0)/1000;
+  for(let k=0;k+1<list.length;){
+    const A=list[k],B=list[k+1];
+    if(sameRow(A,B)||B.y-A.y<=minDy){k++;continue;}
+    const w=clone(base),y=(A.y+B.y)/2;setP(w,yId,y);
+    list.splice(k+1,0,{y,segs:solveRow(w,xId,x0,x1,160)});
+    if(performance.now()-last>40){await sleep();if(gen!==crashGen) return false;last=performance.now();}
+  }
+  H.rows=list;
   H.done=true;RG=H;
   const notes=[xId,yId].filter(id=>inert(id,S)).map(id=>P(id).label);
   msg.textContent=`完成（${((performance.now()-t0)/1000).toFixed(1)} s）。`+(notes.length?` 注意：${notes.join("、")}所屬的車設為不反應，這個軸不會有變化。`:"");
@@ -1207,6 +1221,8 @@ function neverText(A,free){
   const parts=free.map(([a,b])=>a===A.a0?`< ${f(b)}`:b===A.a1?`> ${f(a)}`:`介於 ${f(a)}～${f(b)}`);
   return `<b>${p.label}</b> ${parts.join(" 或 ")} ${p.unit} 必定不會碰撞${cond}`;
 }
+// 相鄰兩列的區段數與型態順序相同，才能把兩列的邊界直接連起來
+const sameRow=(A,B)=>A.segs.length===B.segs.length&&A.segs.every((g,k)=>g.type===B.segs[k].type);
 function drawRegion(){
   const r=hcv.getBoundingClientRect(), dpr=window.devicePixelRatio||1;
   if(!r.width) return;
@@ -1215,7 +1231,7 @@ function drawRegion(){
   if(!RG) return;
   const {x0,x1,y0,y1,xId,yId}=RG, pw=r.width-HMARG.l-HMARG.r, ph=r.height-HMARG.t-HMARG.b;
   const X=v=>HMARG.l+(v-x0)/(x1-x0)*pw, Y=v=>HMARG.t+(y1-v)/(y1-y0)*ph;
-  const rows=RG.rows.filter(Boolean), same=(A,B)=>A.segs.length===B.segs.length&&A.segs.every((g,k)=>g.type===B.segs[k].type);
+  const rows=RG.rows.filter(Boolean), same=sameRow;
   hctx.save();hctx.beginPath();hctx.rect(HMARG.l,HMARG.t,pw,ph);hctx.clip();
   hctx.fillStyle=typeColor(0);hctx.fillRect(HMARG.l,HMARG.t,pw,ph);
   const quad=(P,col)=>{hctx.beginPath();P.forEach(([x,y],i)=>i?hctx.lineTo(x,y):hctx.moveTo(x,y));hctx.closePath();hctx.fillStyle=col;hctx.fill();hctx.strokeStyle=col;hctx.lineWidth=0.6;hctx.stroke();};
