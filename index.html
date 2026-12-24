@@ -901,37 +901,60 @@ function traceCurve(F,p0,dt0,dir0,opt,visited,id){
   }
   return pts;
 }
-// 整張圖：沿圖框找起點、圖內稀疏掃描找封閉區域，逐條追蹤，最後用水平掃描線決定區內外
-async function solveAny(base,xId,yId,X,Y,opt,tick){
-  const W=opt.W,H=opt.H, F=makeField(base,xId,yId,X,Y,W,H), stat={D0:Infinity,D1:-Infinity,capped:false,evals:0};
-  const G=(x,y)=>{const g=F.global(x,y);stat.evals++;if(!g.shift){stat.D0=Math.min(stat.D0,g.D0);stat.D1=Math.max(stat.D1,g.D1);if(g.capped) stat.capped=true;}else stat.shift=true;return g;};
-  const tr={h0:opt.tol*8,hMin:opt.tol/2,hMax:opt.tol*24,tol:opt.tol,maxTurn:0.25,globalEvery:6,maxSteps:6000,cell:Math.max(2,opt.tol*6)};
-  // 起點二分：以會撞那一側的最危險時間差為種子做局部搜尋，比每次全面搜尋便宜得多
-  const bisect=(a,b,sa,dtHit)=>{let dt=dtHit;for(let k=0;k<26;k++){const m=[(a[0]+b[0])/2,(a[1]+b[1])/2],L=F.local(m[0],m[1],dt);if(L.Phi>=0) dt=L.dt;if((L.Phi>=0)===sa) a=m; else b=m;}return {p:[(a[0]+b[0])/2,(a[1]+b[1])/2],dt};};
-  // 圖框：底→右→頂→左，含四個角
-  const N=opt.edgeN, per=[], corners=[[0,0],[W,0],[W,H],[0,H]];
-  for(let e=0;e<4;e++){const A=corners[e],B=corners[(e+1)%4];for(let i=0;i<N;i++){const t=i/N;per.push({x:A[0]+(B[0]-A[0])*t,y:A[1]+(B[1]-A[1])*t,e});}}
-  for(let i=0;i<per.length;i++){const g=G(per[i].x,per[i].y);per[i].hit=g.Phi>=0;per[i].dt=g.dt;await tick(i/per.length*0.3);}
-  const inward=[[0,1],[-1,0],[0,-1],[1,0]], starts=[];
-  for(let i=0;i<per.length;i++){const a=per[i],b=per[(i+1)%per.length];if(a.hit!==b.hit){const r=bisect([a.x,a.y],[b.x,b.y],a.hit,a.hit?a.dt:b.dt);starts.push({...r,e:a.e,used:false});}}
-  const curves=[], visited=new Map();
-  const near=(p,q,d)=>Math.hypot(p[0]-q[0],p[1]-q[1])<d;
-  for(const s of starts){
-    if(s.used) continue; s.used=true;
-    const c=traceCurve(F,s.p,s.dt,inward[s.e],tr,visited,curves.length);curves.push(c);
-    const end=c[c.length-1];for(const o of starts) if(!o.used&&near(o.p,[end.x,end.y],Math.max(3,tr.h0))) o.used=true;
-    await tick(0.3+0.4*curves.length/Math.max(1,starts.length));
+// ---------- 背景執行緒的工作單位（無法使用 Worker 時在主執行緒直接呼叫） ----------
+function workerOp(op,a){
+  if(op==="row"){const w=clone(a.base);setP(w,a.yId,a.y);return {y:getP(w,a.yId),segs:solveRow(w,a.xId,a.x0,a.x1,a.N)};}
+  if(op==="neverCut"){
+    // 沿另一軸求解有沒有會撞的點，二分出「必定不會碰撞」的邊界
+    const hit=v=>{const w=clone(a.base);setP(w,a.id,v);return anyHit(w,a.oid,a.o0,a.o1,160);};
+    let lo=a.lo,hi=a.hi;for(let k=0;k<24;k++){const m=(lo+hi)/2;if(hit(m)===a.s0) lo=m; else hi=m;}
+    return (lo+hi)/2;
   }
-  // 圖內稀疏掃描：相鄰兩點變號、而且中間沒有已追蹤的邊界穿過，才是漏掉的封閉區域
-  const M=opt.gridN, node=[];
-  for(let j=1;j<=M;j++){node[j]=[];for(let i=1;i<=M;i++){const x=W*i/(M+1),y=H*j/(M+1);const g=G(x,y);node[j][i]={x,y,hit:g.Phi>=0,dt:g.dt};}await tick(0.7+0.2*j/M);}
+  const F=makeField(a.base,a.xId,a.yId,a.X,a.Y,a.W,a.H);
+  if(op==="global") return a.pts.map(([x,y])=>{const g=F.global(x,y);return {Phi:g.Phi,dt:g.dt,D0:g.D0,D1:g.D1,capped:g.capped,shift:g.shift};});
+  if(op==="bisect"){
+    // 起點二分：以會撞那一側的最危險時間差為種子做局部搜尋，比每次全面搜尋便宜得多
+    let A=a.a,B=a.b,dt=a.dt;
+    for(let k=0;k<26;k++){const m=[(A[0]+B[0])/2,(A[1]+B[1])/2],L=F.local(m[0],m[1],dt);if(L.Phi>=0) dt=L.dt;if((L.Phi>=0)===a.sa) A=m; else B=m;}
+    return {p:[(A[0]+B[0])/2,(A[1]+B[1])/2],dt};
+  }
+  if(op==="trace") return traceCurve(F,a.p0,a.dt0,a.dir0,a.tr,new Map(),0);
+  throw new Error("unknown op "+op);
+}
+const localExec=async(op,a)=>workerOp(op,a);
+// 整張圖：沿圖框找起點、圖內稀疏掃描找封閉區域，各條邊界分別追蹤，最後用水平掃描線決定區內外。
+// exec 把工作交給背景執行緒（par 是執行緒數），互不相依的工作同時送出
+async function solveAny(base,xId,yId,X,Y,opt,tick,exec=localExec,par=1){
+  const W=opt.W,H=opt.H, ctx={base,xId,yId,X,Y,W,H}, stat={D0:Infinity,D1:-Infinity,capped:false,evals:0};
+  const acc=g=>{stat.evals++;if(!g.shift){stat.D0=Math.min(stat.D0,g.D0);stat.D1=Math.max(stat.D1,g.D1);if(g.capped) stat.capped=true;}else stat.shift=true;};
+  const tr={h0:opt.tol*8,hMin:opt.tol/2,hMax:opt.tol*24,tol:opt.tol,maxTurn:0.25,globalEvery:6,maxSteps:6000,cell:Math.max(2,opt.tol*6)};
+  const near=(p,q,d)=>Math.hypot(p[0]-q[0],p[1]-q[1])<d, D=Math.max(3,tr.h0);
+  // 圖框（底→右→頂→左，含四個角）與圖內稀疏格點一起全面搜尋
+  const N=opt.edgeN, M=opt.gridN, per=[], corners=[[0,0],[W,0],[W,H],[0,H]], node=[];
+  for(let e=0;e<4;e++){const A=corners[e],B=corners[(e+1)%4];for(let i=0;i<N;i++){const t=i/N;per.push({x:A[0]+(B[0]-A[0])*t,y:A[1]+(B[1]-A[1])*t,e});}}
+  for(let j=1;j<=M;j++){node[j]=[];for(let i=1;i<=M;i++) node[j][i]={x:W*i/(M+1),y:H*j/(M+1)};}
+  const pts=per.concat(node.flat().filter(Boolean)), size=Math.max(4,Math.ceil(pts.length/(par*3))), parts=[];
+  for(let i=0;i<pts.length;i+=size) parts.push(pts.slice(i,i+size));
+  let done=0;
+  await Promise.all(parts.map(async part=>{const r=await exec("global",{...ctx,pts:part.map(o=>[o.x,o.y])});
+    r.forEach((g,k)=>{acc(g);part[k].hit=g.Phi>=0;part[k].dt=g.dt;});done+=part.length;await tick(done/pts.length*0.5);}));
+  // 圖框上變號處二分出起點，各自追蹤；兩條起點互為終點的是同一條邊界，只留一條
+  const inward=[[0,1],[-1,0],[0,-1],[1,0]], pairs=[];
+  for(let i=0;i<per.length;i++){const a=per[i],b=per[(i+1)%per.length];if(a.hit!==b.hit) pairs.push({a,b,e:a.e});}
+  const starts=await Promise.all(pairs.map(pr=>exec("bisect",{...ctx,a:[pr.a.x,pr.a.y],b:[pr.b.x,pr.b.y],sa:pr.a.hit,dt:pr.a.hit?pr.a.dt:pr.b.dt}).then(r=>({...r,e:pr.e}))));
+  let traced=0;
+  const raw=await Promise.all(starts.map(s=>exec("trace",{...ctx,p0:s.p,dt0:s.dt,dir0:inward[s.e],tr}).then(async c=>{traced++;await tick(0.5+0.4*traced/Math.max(1,starts.length));return c;})));
+  const curves=[];
+  for(const c of raw){const s=[c[0].x,c[0].y],e=[c[c.length-1].x,c[c.length-1].y];
+    if(curves.some(k=>near([k[0].x,k[0].y],e,D)&&near([k[k.length-1].x,k[k.length-1].y],s,D))) continue;curves.push(c);}
+  // 圖內：相鄰兩格點變號、而且中間沒有已追蹤的邊界穿過，才是漏掉的封閉區域
   const crosses=(a,b)=>curves.some(c=>{for(let k=0;k+1<c.length;k++){const p=c[k],q=c[k+1],d1=cross(sub([q.x,q.y],[p.x,p.y]),sub(a,[p.x,p.y])),d2=cross(sub([q.x,q.y],[p.x,p.y]),sub(b,[p.x,p.y])),d3=cross(sub(b,a),sub([p.x,p.y],a)),d4=cross(sub(b,a),sub([q.x,q.y],a));if(d1*d2<=0&&d3*d4<=0) return true;}return false;});
   for(let j=1;j<=M;j++) for(let i=1;i<=M;i++) for(const [dj,di] of [[0,1],[1,0]]){
     const A=node[j][i],B=node[j+dj]&&node[j+dj][i+di]; if(!B||A.hit===B.hit) continue;
     if(crosses([A.x,A.y],[B.x,B.y])) continue;
-    const r=bisect([A.x,A.y],[B.x,B.y],A.hit,A.hit?A.dt:B.dt);
-    const c1=traceCurve(F,r.p,r.dt,[1,0],tr,visited,curves.length);curves.push(c1);
-    const e=c1[c1.length-1];if(!(c1.length>8&&near([e.x,e.y],r.p,1e-9))){const c2=traceCurve(F,r.p,r.dt,[-1,0],tr,visited,curves.length);curves.push(c2);}
+    const r=await exec("bisect",{...ctx,a:[A.x,A.y],b:[B.x,B.y],sa:A.hit,dt:A.hit?A.dt:B.dt});
+    const [c1,c2]=await Promise.all([[1,0],[-1,0]].map(d=>exec("trace",{...ctx,p0:r.p,dt0:r.dt,dir0:d,tr})));
+    curves.push(c1);const e=c1[c1.length-1];if(!(c1.length>8&&near([e.x,e.y],r.p,1e-9))) curves.push(c2);
   }
   // 掃描線填色：左邊框的狀態由角落與左邊框上的起點決定，沿線遇到邊界就切換
   const leftStarts=starts.filter(s=>s.e===3).map(s=>s.p[1]).sort((a,b)=>a-b), base0=per[0].hit, spans=[], sl=opt.scan;
@@ -1339,6 +1362,40 @@ for(const id of ["hx","hy"]) document.getElementById(id).addEventListener("chang
 for(const id of ["hx0","hx1","hy0","hy1","hres"]) document.getElementById(id).addEventListener("change",crashChanged);
 function niceTicks(a,b,k=5){const span=b-a,step0=span/k,mag=Math.pow(10,Math.floor(Math.log10(step0)));const step=[1,2,2.5,5,10].map(m=>m*mag).find(s=>s>=step0);const out=[];for(let v=Math.ceil(a/step)*step;v<=b+1e-9;v+=step) out.push(+v.toFixed(6));return out;}
 
+// ---------- 背景執行緒：解析判定在 Worker 裡算，主執行緒只負責畫圖 ----------
+// Worker 的程式碼取自本頁「參數表單」之前的純計算部分；建立失敗時退回主執行緒
+const POOL={size:Math.max(2,Math.min(8,(navigator.hardwareConcurrency||4)-1)),ws:[],idle:[],q:[],cb:new Map(),jid:0,url:null,failed:false};
+function poolInit(){
+  try{
+    const src=[...document.scripts].find(s=>s.textContent.includes("const DEFAULT=")).textContent;
+    const core=src.slice(src.indexOf('"use strict";'),src.indexOf("// ---------- 參數表單"));
+    const handler='\nself.onmessage=e=>{const {jid,op,a}=e.data;try{self.postMessage({jid,r:workerOp(op,a)});}catch(err){self.postMessage({jid,err:String(err&&err.stack||err)});}};';
+    POOL.url=URL.createObjectURL(new Blob([core+handler],{type:"text/javascript"}));
+    for(let i=0;i<POOL.size;i++) poolSpawn();
+  }catch{POOL.failed=true;}
+}
+function poolSpawn(){
+  const w=new Worker(POOL.url);w.job=null;
+  w.onmessage=e=>{const {jid,r,err}=e.data,c=POOL.cb.get(jid);POOL.cb.delete(jid);w.job=null;POOL.idle.push(w);poolPump();if(c) err?c.rej(err):c.res(r);};
+  w.onerror=()=>{POOL.failed=true;for(const c of POOL.cb.values()) c.rej("worker");POOL.cb.clear();};
+  POOL.ws.push(w);POOL.idle.push(w);
+}
+function poolPump(){while(POOL.idle.length&&POOL.q.length){const w=POOL.idle.pop(),j=POOL.q.shift();w.job=j.jid;w.postMessage(j);}}
+function poolExec(op,a){
+  if(POOL.failed) return localExec(op,a);
+  return new Promise((res,rej)=>{const jid=++POOL.jid;POOL.cb.set(jid,{res,rej});POOL.q.push({jid,op,a});poolPump();});
+}
+// 參數改變時：丟掉排隊中的工作；正在算舊工作的 Worker 直接結束、重開一個，不必等它算完
+function poolCancel(){
+  for(const j of POOL.q){const c=POOL.cb.get(j.jid);POOL.cb.delete(j.jid);if(c) c.rej("stop");}
+  POOL.q=[];
+  for(const w of [...POOL.ws]) if(w.job!==null){
+    const c=POOL.cb.get(w.job);POOL.cb.delete(w.job);if(c) c.rej("stop");
+    w.terminate();POOL.ws.splice(POOL.ws.indexOf(w),1);poolSpawn();
+  }
+}
+poolInit();
+
 let RG=null, crashGen=0, crashTimer=0, hot=null;
 const hcv=document.getElementById("hm"), hctx=hcv.getContext("2d"), HMARG={l:56,r:12,t:12,b:40};
 function sigWithout(s,ids){const w=clone(s);for(const id of ids) setP(w,id,0);return JSON.stringify(w);}
@@ -1353,6 +1410,7 @@ function crashChanged(){
   drawRegion();clearTimeout(crashTimer);crashTimer=setTimeout(runCrash,350);
 }
 async function runCrash(){
+  poolCancel();
   const gen=++crashGen;
   if(!RG||!RG.done||RG.key!==regionKey()){if(!await (anyMode?runAny(gen):runRegion(gen))) return;}
   else if(!RG.neverDone) await runNever(gen,RG);
@@ -1363,28 +1421,25 @@ async function runRegion(gen){
   if(xId===yId){msg.textContent="橫軸與縱軸請選不同的參數。";return false;}
   if(!(x1>x0&&y1>y0)){msg.textContent="最大值要大於最小值。";return false;}
   const base=clone(S), rows=new Array(n), t0=performance.now();
-  // 先每隔 8 列算一列，再逐步補齊，算到一半就能先看到輪廓
+  // 先每隔 8 列，再逐步補齊；各列同時交給背景執行緒，依送出順序算完就先畫
   const order=[n-1];for(const st of [8,4,2,1]) for(let j=0;j<n;j+=st) if(!order.includes(j)) order.push(j);
-  const H={key:regionKey(),xId,yId,x0,x1,y0,y1,n,rows};
-  let last=performance.now();
-  for(const j of order){
-    const w=clone(base);setP(w,yId,y0+(y1-y0)*j/(n-1));
-    rows[j]={y:getP(w,yId),segs:solveRow(w,xId,x0,x1,160)};
-    if(performance.now()-last>40){
-      if(RG!==H){RG=H;} drawRegion();msg.textContent=`計算中 ${Math.round(rows.filter(Boolean).length/n*100)}%`;
-      await sleep();if(gen!==crashGen) return false;last=performance.now();
+  const H={key:regionKey(),xId,yId,x0,x1,y0,y1,n,rows};RG=H;
+  const job=y=>poolExec("row",{base,xId,x0,x1,N:160,yId,y});
+  let last=performance.now(),cnt=0;
+  try{
+    await Promise.all(order.map(j=>job(y0+(y1-y0)*j/(n-1)).then(r=>{rows[j]=r;cnt++;
+      if(gen===crashGen&&performance.now()-last>60){drawRegion();msg.textContent=`計算中 ${Math.round(cnt/n*100)}%`;last=performance.now();}})));
+    if(gen!==crashGen) return false;
+    // 區間出現、消失或型態改變的兩列之間補列，直到間距約小於一個像素，邊界才不會呈階梯狀
+    let list=rows.slice();const minDy=(y1-y0)/1000;
+    for(;;){
+      const mids=[];for(let k=0;k+1<list.length;k++){const A=list[k],B=list[k+1];if(!sameRow(A,B)&&B.y-A.y>minDy) mids.push((A.y+B.y)/2);}
+      if(!mids.length) break;
+      const more=await Promise.all(mids.map(job));if(gen!==crashGen) return false;
+      list=list.concat(more).sort((a,b)=>a.y-b.y);
     }
-  }
-  // 區間出現、消失或型態改變的兩列之間補列，直到間距約小於一個像素，邊界才不會呈階梯狀
-  const list=rows.slice(), minDy=(y1-y0)/1000;
-  for(let k=0;k+1<list.length;){
-    const A=list[k],B=list[k+1];
-    if(sameRow(A,B)||B.y-A.y<=minDy){k++;continue;}
-    const w=clone(base),y=(A.y+B.y)/2;setP(w,yId,y);
-    list.splice(k+1,0,{y,segs:solveRow(w,xId,x0,x1,160)});
-    if(performance.now()-last>40){await sleep();if(gen!==crashGen) return false;last=performance.now();}
-  }
-  H.rows=list;
+    H.rows=list;
+  }catch(e){if(e==="stop") return false;throw e;}
   H.done=true;RG=H;
   const notes=[xId,yId].filter(id=>inert(id,S)).map(id=>P(id).label);
   msg.textContent=`完成（${((performance.now()-t0)/1000).toFixed(1)} s）。`+(notes.length?` 注意：${notes.join("、")}所屬的車設為不反應，這個軸不會有變化。`:"");
@@ -1403,20 +1458,22 @@ async function runNever(gen,H){
     {id:H.xId,a0:H.x0,a1:H.x1,oid:H.yId,o0:H.y0,o1:H.y1,coarse:xs.map(x=>[x,rows.some(r=>r.segs.some(g=>x>=g.x0&&x<=g.x1))])},
     {id:H.yId,a0:H.y0,a1:H.y1,oid:H.xId,o0:H.x0,o1:H.x1,coarse:rows.map(r=>[r.y,r.segs.length>0])}
   ];
-  const lines=[];
-  for(const A of axes){
-    const hit=v=>{const w=clone(base);setP(w,A.id,v);return anyHit(w,A.oid,A.o0,A.o1,160);};
+  let res;
+  try{
+    res=await Promise.all(axes.map(A=>{
+      const tasks=[];
+      for(let i=1;i<A.coarse.length;i++) if(A.coarse[i][1]!==A.coarse[i-1][1])
+        tasks.push(poolExec("neverCut",{base,id:A.id,lo:A.coarse[i-1][0],hi:A.coarse[i][0],s0:A.coarse[i-1][1],oid:A.oid,o0:A.o0,o1:A.o1}));
+      return Promise.all(tasks);
+    }));
+  }catch(e){if(e==="stop") return;throw e;}
+  if(gen!==crashGen) return;
+  const lines=axes.map((A,k)=>{
     let state=A.coarse[0][1], from=A.a0; const free=[];
-    for(let i=1;i<A.coarse.length;i++){
-      if(A.coarse[i][1]===A.coarse[i-1][1]) continue;
-      let lo=A.coarse[i-1][0],hi=A.coarse[i][0];const s0=A.coarse[i-1][1];
-      for(let k=0;k<24;k++){const m=(lo+hi)/2;if(hit(m)===s0) lo=m; else hi=m;}
-      const c=(lo+hi)/2; if(!state) free.push([from,c]); state=!state; from=c;
-      await sleep(); if(gen!==crashGen) return;
-    }
+    for(const c of res[k]){if(!state) free.push([from,c]); state=!state; from=c;}
     if(!state) free.push([from,A.a1]);
-    lines.push(neverText(A,free));
-  }
+    return neverText(A,free);
+  });
   out.innerHTML=lines.map(t=>`<div>${t}</div>`).join("");H.neverDone=true;
 }
 function neverText(A,free,any){
@@ -1580,7 +1637,7 @@ async function runAny(gen){
   const t0=performance.now();let last=t0;
   const tick=async f=>{if(performance.now()-last>40){msg.textContent=`計算中 ${Math.round(f*100)}%`;await sleep();last=performance.now();if(gen!==crashGen) throw "stop";}};
   let A;
-  try{A=await solveAny(clone(S),xId,yId,[x0,x1],[y0,y1],{W,H,scan:2,...(RES[v("hres")]||RES[120])},tick);}
+  try{A=await solveAny(clone(S),xId,yId,[x0,x1],[y0,y1],{W,H,scan:2,...(RES[v("hres")]||RES[120])},tick,poolExec,POOL.failed?1:POOL.size);}
   catch(e){if(e==="stop") return false;throw e;}
   RG={mode:"any",key:regionKey(),xId,yId,x0,x1,y0,y1,...A,done:true,neverDone:true};
   const st=A.stat;
