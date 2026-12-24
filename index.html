@@ -198,7 +198,8 @@ canvas#ph{display:block;width:100%;height:100%}
     <div class="col" role="tabpanel" id="pane_crash" aria-labelledby="tab_crash" hidden>
       <section class="card stack" aria-labelledby="hm_h">
         <h2 id="hm_h">碰撞區域</h2>
-        <p class="hint">任選兩個參數當座標軸，預設範圍是「設定」裡的滑桿上下界，其他參數沿用右側的目前情境。這裡不做模擬：每一列直接解出會撞與錯開的邊界，精度約為橫軸範圍的十億分之一。參數一改就自動重算。</p>
+        <p class="hint">任選兩個參數當座標軸，預設範圍是「設定」裡的滑桿上下界，其他參數沿用右側的目前情境。這裡不做模擬，參數一改就自動重算。時間差選「目前值」時，每一列直接解出會撞與錯開的邊界；選「任何時間差」時，沿邊界追蹤「範圍內有沒有某個時間差會撞」，時間差範圍自動決定。</p>
+        <div class="f"><span class="flab">時間差</span><div class="seg" id="dtmode" role="radiogroup" aria-label="時間差"><button type="button" role="radio" data-v="now" aria-checked="true">目前值</button><button type="button" role="radio" data-v="any" aria-checked="false">任何時間差</button></div></div>
         <div class="axrow">
           <div class="f"><label for="hx">橫軸</label><select id="hx"></select></div>
           <div class="f"><label for="hx0">最小</label><input id="hx0" type="number" step="any"></div>
@@ -208,7 +209,7 @@ canvas#ph{display:block;width:100%;height:100%}
           <div class="f"><label for="hy">縱軸</label><select id="hy"></select></div>
           <div class="f"><label for="hy0">最小</label><input id="hy0" type="number" step="any"></div>
           <div class="f"><label for="hy1">最大</label><input id="hy1" type="number" step="any"></div>
-          <div class="f"><label for="hres">縱軸列數</label><input id="hres" type="number" min="10" max="1000" step="10" value="120" inputmode="numeric"></div>
+          <div class="f"><label for="hres">精細度</label><select id="hres"><option value="60">低</option><option value="120" selected>中</option><option value="240">高</option></select></div>
         </div>
         <p class="hint" id="hmsg"></p>
         <div class="hmwrap"><canvas id="hm" aria-label="碰撞區域圖"></canvas></div>
@@ -223,12 +224,6 @@ canvas#ph{display:block;width:100%;height:100%}
         <div id="eqout" class="tbl"></div>
       </section>
 
-      <section class="card stack" aria-labelledby="sf_h">
-        <h2 id="sf_h">機車安全速度上限</h2>
-        <p class="hint">在 ±3 秒內的任何時間差下都不會撞的最高機車速度（km/h）。機車設為看到警車後煞車，其他參數（車道、警車行為、遮蔽物）沿用目前設定。這是剛好不撞的臨界值，沒有留安全餘裕。</p>
-        <p class="hint" id="smsg"></p>
-        <div id="sout" class="tbl"></div>
-      </section>
     </div>
 
     <div class="col" role="tabpanel" id="pane_set" aria-labelledby="tab_set" hidden>
@@ -772,6 +767,184 @@ function anyHit(base,id,x0,x1,N){
   return false;
 }
 
+// ---------- 任何時間差：時間差範圍內有沒有某個時間差會撞 ----------
+// 單一時間差的合併餘裕 φ（m）：r 是「停止位置超過對方路徑邊緣多少」，r < 0 表示到不了；
+// 到得了時取 min(r, κh)。φ ≥ 0 ⇔ 這個時間差會撞，而且 φ 在「剛好停得住」處連續，h 在那裡會從 −∞ 跳成正值
+const KAPPA=15, REACH_CAP=1e3, DT_CAP=30;
+function reach(K,sm,sp){
+  if(!isFinite(sm)&&!isFinite(sp)) return {r:REACH_CAP,who:null};
+  if(!isFinite(sp)) return {r:Math.min(REACH_CAP,sm-Math.min(...K.map(o=>o.q[0]))),who:"m"};
+  if(!isFinite(sm)) return {r:Math.min(REACH_CAP,sp-Math.min(...K.map(o=>o.q[1]))),who:"p"};
+  // max over K of min(sm − a, sp − b)：只可能在頂點，或兩項相等的直線與邊的交點
+  let r=-Infinity,who=null;
+  const f=q=>{const x=sm-q[0],y=sp-q[1],v=Math.min(x,y);if(v>r){r=v;who=x<=y?"m":"p";}};
+  for(let k=0;k<K.length;k++){
+    const A=K[k].q,B=K[(k+1)%K.length].q,c=sm-sp,ga=A[0]-A[1]-c,gb=B[0]-B[1]-c;
+    f(A); if(ga*gb<0){const t=ga/(ga-gb);f([A[0]+t*(B[0]-A[0]),A[1]+t*(B[1]-A[1])]);}
+  }
+  return {r:Math.min(REACH_CAP,r),who};
+}
+function phiAt(s){
+  const G=geometry(s), m=mkVeh(s.m,G.dB,G.C,0,G.uEm), p=mkVeh(s.p,G.dA,G.C,s.dt,G.uEp), V={m,p};
+  const t0=Math.min(m.T,p.T)-4.5, t1=Math.max(m.T,p.T)+2.5;
+  for(const k of ["m","p"]) if(s[k].trig==="time") V[k].tr=s[k].tt+s[k].delay;
+  const keys=["m","p"].filter(k=>s[k].trig==="sight"); if(keys.length) reactions(V,s,t0,t1,keys);
+  const K=polyK(m,p).K, rs=reach(K,prof(m).stop,prof(p).stop), rg=psiRange(m,p,K), h=Math.min(rg.hi,-rg.lo);
+  const phi=rs.r<0?rs.r:isFinite(h)?Math.min(rs.r,KAPPA*h):h>0?rs.r:-1e-6;
+  return {phi,h,r:rs.r,who:rs.who,why:rg.hi<-rg.lo?rg.hiWhy:rg.loWhy,G,m,p};
+}
+// 時間差只造成平移時（警車不反應、機車反應時刻固定），會撞的時間差區間是 [−max Ψ₀, −min Ψ₀]，不必搜尋
+const shiftAny=s=>s.p.trig==="none"&&s.m.trig!=="sight";
+// Φ = max over dt of φ，連同最危險時間差 dt*。時間差範圍自動決定：
+// 從兩車都不反應時會撞的區間往外 2 s 開始，邊緣仍可能會撞就繼續往外延伸，上限 ±30 s
+function globalPhi(base){
+  const w=clone(base);
+  if(shiftAny(base)){
+    w.dt=0;const o=phiAt(w),rg=psiRange(o.m,o.p,polyK(o.m,o.p).K);
+    const lo=rg.lo,hi=rg.hi, dt=isFinite(lo)&&isFinite(hi)?-(lo+hi)/2:isFinite(hi)?-hi+1:isFinite(lo)?-lo-1:0;
+    const phi=o.r<0?o.r:Math.min(o.r,KAPPA*(isFinite(hi-lo)?(hi-lo)/2:REACH_CAP));
+    return {Phi:phi,dt,D0:-Infinity,D1:Infinity,capped:false,shift:true};
+  }
+  const nr=clone(base);nr.m.trig="none";nr.p.trig="none";nr.dt=0;
+  const o0=phiAt(nr),r0=psiRange(o0.m,o0.p,polyK(o0.m,o0.p).K);
+  let A=isFinite(r0.hi)?-r0.hi:-3, B=isFinite(r0.lo)?-r0.lo:3; if(!(A<=B)){A=-3;B=3;}
+  // 近處（兩車不反應時會撞的區間外加 2 s）每 0.05 s 取樣；更遠處到 ±30 s 每 0.5 s 取樣，
+  // 例如機車停在警車道上、很晚才到的警車仍會撞上，這種碰撞的時間差區間很寬，稀疏取樣就找得到
+  const S=new Map(), f=dt=>{const k=Math.round(dt*1000);if(S.has(k)) return S.get(k);w.dt=k/1000;const v=phiAt(w).phi;S.set(k,v);return v;};
+  const n0=Math.max(-DT_CAP,A-2), n1=Math.min(DT_CAP,B+2);
+  for(let t=n0;t<=n1+1e-9;t+=0.05) f(t);
+  for(let t=-DT_CAP;t<=DT_CAP+1e-9;t+=0.5) if(t<n0||t>n1) f(t);
+  const ks=[...S.keys()].sort((a,b)=>a-b), val=k=>S.get(k);
+  let best={Phi:-Infinity,dt:0};
+  for(const k of ks) if(val(k)>best.Phi) best={Phi:val(k),dt:k/1000};
+  // 峰頂精煉：取樣的局部極大值中，接近最大值的才精煉
+  for(let i=1;i+1<ks.length;i++){const v=val(ks[i]);
+    if(v>=val(ks[i-1])&&v>=val(ks[i+1])&&v>best.Phi-1){
+      const pk=peak(t=>{w.dt=t;return phiAt(w).phi;},ks[i-1]/1000,ks[i+1]/1000);if(pk[1]>best.Phi) best={Phi:pk[1],dt:pk[0]};}}
+  const live=ks.filter(k=>val(k)>-3).map(k=>k/1000), D0=live.length?Math.min(n0,live[0]):n0, D1=live.length?Math.max(n1,live[live.length-1]):n1;
+  const capped=D0<=-DT_CAP+0.5||D1>=DT_CAP-0.5;
+  return {...best,D0,D1,capped,shift:false,samples:ks.map(k=>[k/1000,val(k)])};
+}
+// 只在上一步的 dt* 附近找最大值（追蹤時用）；跑到視窗邊緣時回報，讓呼叫者改做全面搜尋
+function localPhi(base,dt0){
+  if(shiftAny(base)) return {...globalPhi(base),edge:false};
+  // 與全面搜尋同樣限制在 ±30 s 內
+  const w=clone(base), f=t=>{w.dt=Math.max(-DT_CAP,Math.min(DT_CAP,t));return phiAt(w).phi;}, W=0.12;
+  let bi=0,bv=-Infinity;const xs=[];for(let i=0;i<7;i++){const t=Math.max(-DT_CAP,Math.min(DT_CAP,dt0-W+2*W*i/6)),v=f(t);xs.push(t);if(v>bv){bv=v;bi=i;}}
+  const lo=xs[Math.max(0,bi-1)],hi=xs[Math.min(6,bi+1)], pk=peak(f,lo,hi);
+  return {Phi:pk[1],dt:pk[0],edge:(bi===0&&xs[0]>-DT_CAP)||(bi===6&&xs[6]<DT_CAP)};
+}
+// 邊界上一點的接觸方式：由「停得住」決定時標成停止距離，否則沿用 h 的接觸方式
+function anyLabel(base,dt){
+  const w=clone(base);w.dt=dt;const o=phiAt(w);
+  if(o.r<KAPPA*o.h||!isFinite(o.h)) return tag({kind:"e",who:o.who||"m"},o.G,o.m,o.p);
+  return tag(o.why,o.G,o.m,o.p);
+}
+// 會撞的時間差區間（滑鼠停留時顯示）
+function hitIntervals(base){
+  const g=globalPhi(base); if(g.shift){const w=clone(base);w.dt=0;const o=phiAt(w),rg=psiRange(o.m,o.p,polyK(o.m,o.p).K);return {g,iv:rg.lo<=rg.hi?[[-rg.hi,-rg.lo]]:[]};}
+  const iv=[];let st=null;
+  for(const [t,v] of g.samples){if(v>=0&&st===null) st=t; if(v<0&&st!==null){iv.push([st,t]);st=null;}}
+  if(st!==null) iv.push([st,g.samples[g.samples.length-1][0]]);
+  return {g,iv};
+}
+
+// ---------- 差分追蹤 Φ = 0（在繪圖像素座標中追蹤） ----------
+// 預測：沿切線走一步；修正：沿梯度方向用牛頓法回到 Φ = 0。梯度用包絡定理：在 dt* 固定下對 x、y 微分
+function makeField(base,xId,yId,X,Y,W,H){
+  const at=(px,py)=>{const w=clone(base);setP(w,xId,X[0]+(X[1]-X[0])*px/W);setP(w,yId,Y[0]+(Y[1]-Y[0])*py/H);return w;};
+  const phiFix=(px,py,dt)=>{const w=at(px,py);w.dt=dt;return phiAt(w).phi;};
+  return {
+    at, W, H,
+    global:(px,py)=>globalPhi(at(px,py)),
+    local:(px,py,dt)=>localPhi(at(px,py),dt),
+    grad:(px,py,dt)=>{const d=0.05;return [(phiFix(px+d,py,dt)-phiFix(px-d,py,dt))/(2*d),(phiFix(px,py+d,dt)-phiFix(px,py-d,dt))/(2*d)];},
+    label:(px,py,dt)=>anyLabel(at(px,py),dt)
+  };
+}
+function traceCurve(F,p0,dt0,dir0,opt,visited,id){
+  const pts=[{x:p0[0],y:p0[1],dt:dt0,lab:F.label(p0[0],p0[1],dt0)}], inBox=(x,y)=>x>=0&&x<=F.W&&y>=0&&y<=F.H;
+  let p=p0, dt=dt0, h=opt.h0, prevT=null, n=0, stall=0;
+  const cell=(x,y)=>Math.floor(x/opt.cell)+","+Math.floor(y/opt.cell);
+  while(n++<opt.maxSteps){
+    let g=F.grad(p[0],p[1],dt), gn=Math.hypot(...g);
+    if(!(gn>1e-9)) break;
+    let t=[-g[1]/gn,g[0]/gn];
+    if(prevT){if(t[0]*prevT[0]+t[1]*prevT[1]<0) t=[-t[0],-t[1]];} else if(t[0]*dir0[0]+t[1]*dir0[1]<0) t=[-t[0],-t[1]];
+    let q=[p[0]+h*t[0],p[1]+h*t[1]], ok=false, dq=dt;
+    for(let it=0;it<5;it++){
+      const L=F.local(q[0],q[1],dq);dq=L.dt;
+      if(L.edge){const Gg=F.global(q[0],q[1]);if(Gg.Phi>L.Phi+1e-6) dq=Gg.dt;}
+      const gq=F.grad(q[0],q[1],dq), g2=gq[0]*gq[0]+gq[1]*gq[1]; if(!(g2>1e-18)) break;
+      const Lp=L.edge?F.local(q[0],q[1],dq):L;
+      q=[q[0]-Lp.Phi*gq[0]/g2,q[1]-Lp.Phi*gq[1]/g2];
+      if(Math.abs(Lp.Phi)/Math.sqrt(g2)<opt.tol){ok=true;break;}
+    }
+    const turn=prevT?Math.acos(Math.max(-1,Math.min(1,((q[0]-p[0])*prevT[0]+(q[1]-p[1])*prevT[1])/(Math.hypot(q[0]-p[0],q[1]-p[1])||1)))):0;
+    if(!ok||turn>opt.maxTurn){h/=2;if(h<opt.hMin){stall++;if(stall>2) break;h=opt.hMin;} continue;}
+    stall=0;
+    // 定期全面檢查最危險時間差是否換了位置
+    if(n%opt.globalEvery===0&&inBox(q[0],q[1])){const Gg=F.global(q[0],q[1]);if(Gg.Phi>F.local(q[0],q[1],dq).Phi+1e-4){dt=Gg.dt;continue;}}
+    if(!inBox(q[0],q[1])){
+      let a=0,b=1;for(let k=0;k<30;k++){const c=(a+b)/2,x=p[0]+(q[0]-p[0])*c,y=p[1]+(q[1]-p[1])*c;if(inBox(x,y)) a=c; else b=c;}
+      const x=Math.min(F.W,Math.max(0,p[0]+(q[0]-p[0])*a)),y=Math.min(F.H,Math.max(0,p[1]+(q[1]-p[1])*a));
+      pts.push({x,y,dt:dq,lab:F.label(x,y,dq)});break;
+    }
+    pts.push({x:q[0],y:q[1],dt:dq,lab:F.label(q[0],q[1],dq)});
+    const c=cell(q[0],q[1]), owner=visited.get(c);
+    if(owner!==undefined&&owner!==id&&pts.length>3) break;
+    visited.set(c,id);
+    if(pts.length>8&&Math.hypot(q[0]-p0[0],q[1]-p0[1])<h){pts.push({...pts[0]});break;}
+    prevT=[(q[0]-p[0]),(q[1]-p[1])];const pn=Math.hypot(...prevT);prevT=[prevT[0]/pn,prevT[1]/pn];
+    if(turn<opt.maxTurn/3) h=Math.min(opt.hMax,h*1.5);
+    p=q;dt=dq;
+  }
+  return pts;
+}
+// 整張圖：沿圖框找起點、圖內稀疏掃描找封閉區域，逐條追蹤，最後用水平掃描線決定區內外
+async function solveAny(base,xId,yId,X,Y,opt,tick){
+  const W=opt.W,H=opt.H, F=makeField(base,xId,yId,X,Y,W,H), stat={D0:Infinity,D1:-Infinity,capped:false,evals:0};
+  const G=(x,y)=>{const g=F.global(x,y);stat.evals++;if(!g.shift){stat.D0=Math.min(stat.D0,g.D0);stat.D1=Math.max(stat.D1,g.D1);if(g.capped) stat.capped=true;}else stat.shift=true;return g;};
+  const tr={h0:opt.tol*8,hMin:opt.tol/2,hMax:opt.tol*24,tol:opt.tol,maxTurn:0.25,globalEvery:6,maxSteps:6000,cell:Math.max(2,opt.tol*6)};
+  // 起點二分：以會撞那一側的最危險時間差為種子做局部搜尋，比每次全面搜尋便宜得多
+  const bisect=(a,b,sa,dtHit)=>{let dt=dtHit;for(let k=0;k<26;k++){const m=[(a[0]+b[0])/2,(a[1]+b[1])/2],L=F.local(m[0],m[1],dt);if(L.Phi>=0) dt=L.dt;if((L.Phi>=0)===sa) a=m; else b=m;}return {p:[(a[0]+b[0])/2,(a[1]+b[1])/2],dt};};
+  // 圖框：底→右→頂→左，含四個角
+  const N=opt.edgeN, per=[], corners=[[0,0],[W,0],[W,H],[0,H]];
+  for(let e=0;e<4;e++){const A=corners[e],B=corners[(e+1)%4];for(let i=0;i<N;i++){const t=i/N;per.push({x:A[0]+(B[0]-A[0])*t,y:A[1]+(B[1]-A[1])*t,e});}}
+  for(let i=0;i<per.length;i++){const g=G(per[i].x,per[i].y);per[i].hit=g.Phi>=0;per[i].dt=g.dt;await tick(i/per.length*0.3);}
+  const inward=[[0,1],[-1,0],[0,-1],[1,0]], starts=[];
+  for(let i=0;i<per.length;i++){const a=per[i],b=per[(i+1)%per.length];if(a.hit!==b.hit){const r=bisect([a.x,a.y],[b.x,b.y],a.hit,a.hit?a.dt:b.dt);starts.push({...r,e:a.e,used:false});}}
+  const curves=[], visited=new Map();
+  const near=(p,q,d)=>Math.hypot(p[0]-q[0],p[1]-q[1])<d;
+  for(const s of starts){
+    if(s.used) continue; s.used=true;
+    const c=traceCurve(F,s.p,s.dt,inward[s.e],tr,visited,curves.length);curves.push(c);
+    const end=c[c.length-1];for(const o of starts) if(!o.used&&near(o.p,[end.x,end.y],Math.max(3,tr.h0))) o.used=true;
+    await tick(0.3+0.4*curves.length/Math.max(1,starts.length));
+  }
+  // 圖內稀疏掃描：相鄰兩點變號、而且中間沒有已追蹤的邊界穿過，才是漏掉的封閉區域
+  const M=opt.gridN, node=[];
+  for(let j=1;j<=M;j++){node[j]=[];for(let i=1;i<=M;i++){const x=W*i/(M+1),y=H*j/(M+1);const g=G(x,y);node[j][i]={x,y,hit:g.Phi>=0,dt:g.dt};}await tick(0.7+0.2*j/M);}
+  const crosses=(a,b)=>curves.some(c=>{for(let k=0;k+1<c.length;k++){const p=c[k],q=c[k+1],d1=cross(sub([q.x,q.y],[p.x,p.y]),sub(a,[p.x,p.y])),d2=cross(sub([q.x,q.y],[p.x,p.y]),sub(b,[p.x,p.y])),d3=cross(sub(b,a),sub([p.x,p.y],a)),d4=cross(sub(b,a),sub([q.x,q.y],a));if(d1*d2<=0&&d3*d4<=0) return true;}return false;});
+  for(let j=1;j<=M;j++) for(let i=1;i<=M;i++) for(const [dj,di] of [[0,1],[1,0]]){
+    const A=node[j][i],B=node[j+dj]&&node[j+dj][i+di]; if(!B||A.hit===B.hit) continue;
+    if(crosses([A.x,A.y],[B.x,B.y])) continue;
+    const r=bisect([A.x,A.y],[B.x,B.y],A.hit,A.hit?A.dt:B.dt);
+    const c1=traceCurve(F,r.p,r.dt,[1,0],tr,visited,curves.length);curves.push(c1);
+    const e=c1[c1.length-1];if(!(c1.length>8&&near([e.x,e.y],r.p,1e-9))){const c2=traceCurve(F,r.p,r.dt,[-1,0],tr,visited,curves.length);curves.push(c2);}
+  }
+  // 掃描線填色：左邊框的狀態由角落與左邊框上的起點決定，沿線遇到邊界就切換
+  const leftStarts=starts.filter(s=>s.e===3).map(s=>s.p[1]).sort((a,b)=>a-b), base0=per[0].hit, spans=[], sl=opt.scan;
+  for(let yy=sl/2;yy<H;yy+=sl){
+    let st=base0;for(const y of leftStarts) if(y<yy) st=!st;
+    const xs=[];for(const c of curves) for(let k=0;k+1<c.length;k++){const p=c[k],q=c[k+1];if((p.y-yy)*(q.y-yy)<0) xs.push(p.x+(q.x-p.x)*(yy-p.y)/(q.y-p.y));}
+    xs.sort((a,b)=>a-b);let from=0;const row=[];
+    for(const x of xs){if(st) row.push([from,x]);st=!st;from=x;} if(st) row.push([from,W]);
+    spans.push({y:yy,row});
+  }
+  return {curves,spans,stat,W,H};
+}
+
 // ---------- 參數表單：數值一律「滑桿＋數字框」，上下界在「設定」分頁調整 ----------
 // 數字框可以輸入滑桿範圍外的值，滑桿停在端點
 function slider(id,host){
@@ -1166,13 +1339,13 @@ for(const id of ["hx","hy"]) document.getElementById(id).addEventListener("chang
 for(const id of ["hx0","hx1","hy0","hy1","hres"]) document.getElementById(id).addEventListener("change",crashChanged);
 function niceTicks(a,b,k=5){const span=b-a,step0=span/k,mag=Math.pow(10,Math.floor(Math.log10(step0)));const step=[1,2,2.5,5,10].map(m=>m*mag).find(s=>s>=step0);const out=[];for(let v=Math.ceil(a/step)*step;v<=b+1e-9;v+=step) out.push(+v.toFixed(6));return out;}
 
-let RG=null, crashGen=0, crashTimer=0, safeKey=null, hot=null;
+let RG=null, crashGen=0, crashTimer=0, hot=null;
 const hcv=document.getElementById("hm"), hctx=hcv.getContext("2d"), HMARG={l:56,r:12,t:12,b:40};
 function sigWithout(s,ids){const w=clone(s);for(const id of ids) setP(w,id,0);return JSON.stringify(w);}
 const whyKey=w=>!w||typeof w!=="object"?null:w.kind==="v"?`v${w.i}${w.j}`:w.kind==="t"||w.kind==="c"?w.kind+(w.who||"")+w.edge:w.kind==="e"?"e"+w.who:w.kind;
 function regionKey(){
   const v=id=>document.getElementById(id).value, xId=v("hx"), yId=v("hy");
-  return [xId,yId,v("hx0"),v("hx1"),v("hy0"),v("hy1"),v("hres"),sigWithout(S,[xId,yId])].join("|");
+  return [anyMode?"any":"now",xId,yId,v("hx0"),v("hx1"),v("hy0"),v("hy1"),v("hres"),sigWithout(S,anyMode?[xId,yId,"dt"]:[xId,yId])].join("|");
 }
 // 參數一改就重算；只在「就是要撞」分頁顯示時才算
 function crashChanged(){
@@ -1181,15 +1354,12 @@ function crashChanged(){
 }
 async function runCrash(){
   const gen=++crashGen;
-  if(!RG||!RG.done||RG.key!==regionKey()){if(!await runRegion(gen)) return;}
+  if(!RG||!RG.done||RG.key!==regionKey()){if(!await (anyMode?runAny(gen):runRegion(gen))) return;}
   else if(!RG.neverDone) await runNever(gen,RG);
-  if(gen!==crashGen) return;
-  const k=sigWithout(S,["dt","m.v","m.delay","m.dec"]);
-  if(k!==safeKey&&await runSafe(gen)) safeKey=k;
 }
 async function runRegion(gen){
   const v=id=>document.getElementById(id).value, num=id=>Number(v(id)), msg=document.getElementById("hmsg");
-  const xId=v("hx"), yId=v("hy"), x0=num("hx0"), x1=num("hx1"), y0=num("hy0"), y1=num("hy1"), n=Math.max(10,Math.min(1000,Math.round(num("hres")||120)));
+  const xId=v("hx"), yId=v("hy"), x0=num("hx0"), x1=num("hx1"), y0=num("hy0"), y1=num("hy1"), n=num("hres")||120;
   if(xId===yId){msg.textContent="橫軸與縱軸請選不同的參數。";return false;}
   if(!(x1>x0&&y1>y0)){msg.textContent="最大值要大於最小值。";return false;}
   const base=clone(S), rows=new Array(n), t0=performance.now();
@@ -1249,10 +1419,10 @@ async function runNever(gen,H){
   }
   out.innerHTML=lines.map(t=>`<div>${t}</div>`).join("");H.neverDone=true;
 }
-function neverText(A,free){
+function neverText(A,free,any){
   const p=P(A.id), o=P(A.oid), d=Math.max(0,Math.min(6,4-Math.floor(Math.log10(A.a1-A.a0)))), f=v=>v.toFixed(d);
   const od=Math.max(0,Math.min(6,4-Math.floor(Math.log10(A.o1-A.o0))));
-  const cond=`（${o.label}在 ${A.o0.toFixed(od)}～${A.o1.toFixed(od)} ${o.unit} 內，其他參數照目前情境）`;
+  const cond=`（${o.label}在 ${A.o0.toFixed(od)}～${A.o1.toFixed(od)} ${o.unit} 內${any?"、任何時間差下":""}，其他參數照目前情境）`;
   if(!free.length) return `<b>${p.label}</b>：圖上範圍內沒有必定不會碰撞的區段${cond}`;
   if(free.length===1&&free[0][0]===A.a0&&free[0][1]===A.a1) return `<b>${p.label}</b>在 ${f(A.a0)}～${f(A.a1)} ${p.unit} 內都不會碰撞${cond}`;
   const parts=free.map(([a,b])=>a===A.a0?`< ${f(b)}`:b===A.a1?`> ${f(a)}`:`介於 ${f(a)}～${f(b)}`);
@@ -1268,27 +1438,9 @@ function drawRegion(){
   if(!RG) return;
   const {x0,x1,y0,y1,xId,yId}=RG, pw=r.width-HMARG.l-HMARG.r, ph=r.height-HMARG.t-HMARG.b;
   const X=v=>HMARG.l+(v-x0)/(x1-x0)*pw, Y=v=>HMARG.t+(y1-v)/(y1-y0)*ph;
-  const rows=RG.rows.filter(Boolean), same=sameRow;
   hctx.save();hctx.beginPath();hctx.rect(HMARG.l,HMARG.t,pw,ph);hctx.clip();
   hctx.fillStyle=typeColor(0);hctx.fillRect(HMARG.l,HMARG.t,pw,ph);
-  const quad=(P,col)=>{hctx.beginPath();P.forEach(([x,y],i)=>i?hctx.lineTo(x,y):hctx.moveTo(x,y));hctx.closePath();hctx.fillStyle=col;hctx.fill();hctx.strokeStyle=col;hctx.lineWidth=0.6;hctx.stroke();};
-  // 相鄰兩列結構相同就連成四邊形；不同（區間出現、消失或型態改變）就各畫半列，不硬連
-  for(let k=0;k+1<rows.length;k++){
-    const A=rows[k],B=rows[k+1],ym=(A.y+B.y)/2;
-    if(same(A,B)) A.segs.forEach((a,q)=>{const b=B.segs[q];quad([[X(a.x0),Y(A.y)],[X(a.x1),Y(A.y)],[X(b.x1),Y(B.y)],[X(b.x0),Y(B.y)]],typeColor(a.type));});
-    else for(const [R0,ya,yb] of [[A,A.y,ym],[B,ym,B.y]]) for(const g of R0.segs) quad([[X(g.x0),Y(ya)],[X(g.x1),Y(ya)],[X(g.x1),Y(yb)],[X(g.x0),Y(yb)]],typeColor(g.type));
-  }
-  // 邊界線：會撞與錯開的分界用深色，型態切換用淺色；滑過的方程式標亮
-  for(let k=0;k+1<rows.length;k++){
-    const A=rows[k],B=rows[k+1]; if(!same(A,B)) continue;
-    A.segs.forEach((a,q)=>{const b=B.segs[q];
-      for(const [l,xa,xb,lb] of [[a.l0,a.x0,b.x0,b.l0],[a.l1,a.x1,b.x1,b.l1]]){
-        if(!l) continue;
-        const on=hot&&(whyKey(l)===hot||whyKey(lb)===hot);
-        hctx.beginPath();hctx.moveTo(X(xa),Y(A.y));hctx.lineTo(X(xb),Y(B.y));
-        hctx.strokeStyle=on?css("--accent"):l==="cut"?hexA(css("--panel"),0.7):css("--fg");hctx.lineWidth=on?3:l==="cut"?1:1.5;hctx.stroke();
-      }});
-  }
+  if(RG.mode==="any") drawAny(pw,ph); else drawRows(X,Y);
   hctx.restore();
   hctx.strokeStyle=css("--line");hctx.lineWidth=1;hctx.strokeRect(HMARG.l,HMARG.t,pw,ph);
   hctx.fillStyle=css("--muted");hctx.font="11px "+css("--mono");
@@ -1305,6 +1457,37 @@ function drawRegion(){
     hctx.beginPath();hctx.arc(X(cx),Y(cy),5,0,7);hctx.fillStyle=css("--fg");hctx.fill();
   }
 }
+// 「目前值」模式：相鄰兩列結構相同就連成四邊形；不同（區間出現、消失或型態改變）就各畫半列，不硬連
+function drawRows(X,Y){
+  const rows=RG.rows.filter(Boolean), same=sameRow;
+  const quad=(P,col)=>{hctx.beginPath();P.forEach(([x,y],i)=>i?hctx.lineTo(x,y):hctx.moveTo(x,y));hctx.closePath();hctx.fillStyle=col;hctx.fill();hctx.strokeStyle=col;hctx.lineWidth=0.6;hctx.stroke();};
+  for(let k=0;k+1<rows.length;k++){
+    const A=rows[k],B=rows[k+1],ym=(A.y+B.y)/2;
+    if(same(A,B)) A.segs.forEach((a,q)=>{const b=B.segs[q];quad([[X(a.x0),Y(A.y)],[X(a.x1),Y(A.y)],[X(b.x1),Y(B.y)],[X(b.x0),Y(B.y)]],typeColor(a.type));});
+    else for(const [R0,ya,yb] of [[A,A.y,ym],[B,ym,B.y]]) for(const g of R0.segs) quad([[X(g.x0),Y(ya)],[X(g.x1),Y(ya)],[X(g.x1),Y(yb)],[X(g.x0),Y(yb)]],typeColor(g.type));
+  }
+  // 邊界線：會撞與錯開的分界用深色，型態切換用淺色；滑過的方程式標亮
+  for(let k=0;k+1<rows.length;k++){
+    const A=rows[k],B=rows[k+1]; if(!same(A,B)) continue;
+    A.segs.forEach((a,q)=>{const b=B.segs[q];
+      for(const [l,xa,xb,lb] of [[a.l0,a.x0,b.x0,b.l0],[a.l1,a.x1,b.x1,b.l1]]){
+        if(!l) continue;
+        const on=hot&&(whyKey(l)===hot||whyKey(lb)===hot);
+        hctx.beginPath();hctx.moveTo(X(xa),Y(A.y));hctx.lineTo(X(xb),Y(B.y));
+        hctx.strokeStyle=on?css("--accent"):l==="cut"?hexA(css("--panel"),0.7):css("--fg");hctx.lineWidth=on?3:l==="cut"?1:1.5;hctx.stroke();
+      }});
+  }
+}
+// 「任何時間差」模式：掃描線區段填色，再畫追蹤出的邊界折線
+function drawAny(pw,ph){
+  const R=RG, sx=x=>HMARG.l+x/R.W*pw, sy=y=>HMARG.t+ph-y/R.H*ph, sl=R.spans.length>1?R.spans[1].y-R.spans[0].y:2;
+  hctx.fillStyle=typeColor(1);
+  for(const s of R.spans) for(const [a,b] of s.row) hctx.fillRect(sx(a),sy(s.y+sl/2),sx(b)-sx(a),sl/R.H*ph+0.6);
+  for(const c of R.curves) for(let k=0;k+1<c.length;k++){
+    const p=c[k],q=c[k+1],on=hot&&whyKey(p.lab)===hot;
+    hctx.beginPath();hctx.moveTo(sx(p.x),sy(p.y));hctx.lineTo(sx(q.x),sy(q.y));hctx.strokeStyle=on?css("--accent"):css("--fg");hctx.lineWidth=on?3:1.5;hctx.stroke();
+  }
+}
 function heatAt(e){
   if(!RG) return null;
   const r=hcv.getBoundingClientRect(), x=e.clientX-r.left, y=e.clientY-r.top;
@@ -1312,7 +1495,8 @@ function heatAt(e){
   if(fx<0||fx>1||fy<0||fy>1) return null;
   // 游標 8 px 內最近的邊界
   let best=null,bd=8;
-  for(const row of RG.rows) if(row){const py=HMARG.t+(RG.y1-row.y)/(RG.y1-RG.y0)*ph;if(Math.abs(py-y)>bd) continue;
+  if(RG.mode==="any"){for(const c of RG.curves) for(const p of c){const d=Math.hypot(HMARG.l+p.x/RG.W*pw-x,HMARG.t+ph-p.y/RG.H*ph-y);if(d<bd){bd=d;best=whyKey(p.lab);}}}
+  else for(const row of RG.rows) if(row){const py=HMARG.t+(RG.y1-row.y)/(RG.y1-RG.y0)*ph;if(Math.abs(py-y)>bd) continue;
     for(const g of row.segs) for(const [l,xv] of [[g.l0,g.x0],[g.l1,g.x1]]) if(l&&l!=="cut"){const d=Math.hypot(HMARG.l+(xv-RG.x0)/(RG.x1-RG.x0)*pw-x,py-y);if(d<bd){bd=d;best=whyKey(l);}}}
   return {x:RG.x0+fx*(RG.x1-RG.x0), y:RG.y1-fy*(RG.y1-RG.y0), key:best};
 }
@@ -1325,7 +1509,15 @@ hcv.addEventListener("mousemove",e=>{
   if(!h){out.textContent="把游標移到圖上可以看該點的結果；靠近邊界時，下方對應的方程式會標亮。";setHot(null);return;}
   setHot(h.key);
   const w=clone(S);setP(w,RG.xId,h.x);setP(w,RG.yId,h.y);
-  out.textContent=`${P(RG.xId).label} ${h.x.toFixed(2)}、${P(RG.yId).label} ${h.y.toFixed(2)}：${impact(analyze(w)).text}`;
+  const head=`${P(RG.xId).label} ${h.x.toFixed(2)}、${P(RG.yId).label} ${h.y.toFixed(2)}`;
+  if(RG.mode==="any"){
+    const {g,iv}=hitIntervals(w);
+    if(!(g.Phi>=0)){out.textContent=`${head}：任何時間差都不撞`;return;}
+    const ww=clone(w);ww.dt=g.dt;
+    out.textContent=`${head}：最危險的時間差 ${g.dt.toFixed(2)} s（${impact(analyze(ww)).text}）；會撞的時間差 ${iv.map(([a,b])=>`${a.toFixed(2)}～${b.toFixed(2)}`).join("、")||"—"} s`;
+    return;
+  }
+  out.textContent=`${head}：${impact(analyze(w)).text}`;
 });
 hcv.addEventListener("mouseleave",()=>setHot(null));
 new ResizeObserver(()=>drawRegion()).observe(hcv);
@@ -1333,15 +1525,18 @@ new ResizeObserver(()=>drawRegion()).observe(hcv);
 // ---------- 邊界方程式 ----------
 function buildEq(){
   const out=document.getElementById("eqout"), map=new Map();
-  for(const row of RG.rows) for(const g of row.segs) for(const w of [g.l0,g.l1]) if(w&&typeof w==="object"){
+  const add=(w,y)=>{
+    if(!w||typeof w!=="object") return;
     const k=whyKey(w);let e=map.get(k);
     if(!e){e={w,ys:[],dm:[],dp:[],r:[],d:[]};map.set(k,e);}
-    e.ys.push(row.y);
+    e.ys.push(y);
     if(w.dm!==undefined){e.dm.push(w.dm);e.dp.push(w.dp);} if(w.ratio!==undefined) e.r.push(w.ratio); if(w.d!==undefined) e.d.push(w.d);
-  }
+  };
+  if(RG.mode==="any") for(const c of RG.curves) for(const p of c) add(p.lab,RG.y0+(RG.y1-RG.y0)*p.y/RG.H);
+  else for(const row of RG.rows) for(const g of row.segs){add(g.l0,row.y);add(g.l1,row.y);}
   if(!map.size){out.innerHTML=`<p class="hint">這張圖裡沒有會撞與錯開的分界。</p>`;return;}
   const rng=(a,d=2)=>{const lo=Math.min(...a),hi=Math.max(...a);return hi-lo<Math.pow(10,-d)/2?lo.toFixed(d):`${lo.toFixed(d)}～${hi.toFixed(d)}`;};
-  const none=S.m.trig==="none"&&S.p.trig==="none", py=P(RG.yId), name=k=>k==="m"?"機車":"警車";
+  const none=RG.mode!=="any"&&S.m.trig==="none"&&S.p.trig==="none", py=P(RG.yId), name=k=>k==="m"?"機車":"警車";
   const text=e=>{const w=e.w, dm=e.dm.length?rng(e.dm):"", dp=e.dp.length?rng(e.dp):"";
     switch(w.kind){
       case "v": return [`機車${CORNER[w.j]}角碰到警車${CORNER[w.i]}角`,none?`時間差 = 3.6 × ${dm} ÷ v機 − 3.6 × ${dp} ÷ v警`:`τ機(${dm}) = τ警(${dp})`];
@@ -1352,32 +1547,63 @@ function buildEq(){
     }};
   out.innerHTML=`<table><thead><tr><th>接觸方式</th><th>方程式</th><th>${py.label}（${py.unit}）</th></tr></thead><tbody>${
     [...map].map(([k,e])=>{const [a,b]=text(e);return `<tr data-key="${k}"><td>${a}</td><td>${b}</td><td class="num">${rng(e.ys)}</td></tr>`;}).join("")}</tbody></table>
-    <p class="hint">d 的單位是 m：車頭越過自己路口邊線的距離，括號裡是兩車接觸時各自的 d。${none?"雙方都不反應，所以每段邊界都是一條雙曲線。":"τ機(d)、τ警(d) 是車頭到達 d 的時刻（s，機車不反應時進入路口為 0）。反應前 τ機 = 3.6d ÷ v機、τ警 = 時間差 + 3.6d ÷ v警；煞車後 τ = t反應 + (v₀ − √(v₀² − 2a(d − d反應))) ÷ a；加速後 τ = t反應 + (√(v₀² + 2a(d − d反應)) − v₀) ÷ a，到加速上限後改為等速。v₀ 是初速（m/s）。看到對方才反應時，t反應 = 看到的時刻 + 延遲，看到的時刻是「視線掃過遮蔽物角點」那條方程式的根。"}</p>`;
+    <p class="hint">${RG.mode==="any"?"「任何時間差」模式下，每段邊界的接觸方式與方程式都是在最危險的時間差下成立的。":""}d 的單位是 m：車頭越過自己路口邊線的距離，括號裡是兩車接觸時各自的 d。${none?"雙方都不反應，所以每段邊界都是一條雙曲線。":"τ機(d)、τ警(d) 是車頭到達 d 的時刻（s，機車不反應時進入路口為 0）。反應前 τ機 = 3.6d ÷ v機、τ警 = 時間差 + 3.6d ÷ v警；煞車後 τ = t反應 + (v₀ − √(v₀² − 2a(d − d反應))) ÷ a；加速後 τ = t反應 + (√(v₀² + 2a(d − d反應)) − v₀) ÷ a，到加速上限後改為等速。v₀ 是初速（m/s）。看到對方才反應時，t反應 = 看到的時刻 + 延遲，看到的時刻是「視線掃過遮蔽物角點」那條方程式的根。"}</p>`;
   for(const tr of out.querySelectorAll("tr[data-key]")){tr.addEventListener("mouseenter",()=>setHot(tr.dataset.key));tr.addEventListener("mouseleave",()=>setHot(null));}
 }
 
-// ---------- 機車安全速度上限表 ----------
-const SF_DELAY=[0,0.5,0.75,1.0,1.6,2.0], SF_DEC=[3,5,6.17,7];
-async function runSafe(gen){
-  const msg=document.getElementById("smsg"), out=document.getElementById("sout");
-  const w=clone(S);w.m.trig="sight";w.m.act="brake";
-  const res=SF_DELAY.map(()=>SF_DEC.map(()=>null));
-  const safe=v=>{w.m.v=v;return !anyHit(w,"dt",-3,3,150);};
-  let done=0;
-  for(let i=0;i<SF_DELAY.length;i++) for(let j=0;j<SF_DEC.length;j++){
-    w.m.delay=SF_DELAY[i];w.m.dec=SF_DEC[j];
-    let lo=5,hi=150;
-    if(!safe(lo)) res[i][j]="< 5";
-    else if(safe(hi)) res[i][j]="> 150";
-    else{ for(let k=0;k<9;k++){const m=(lo+hi)/2;if(safe(m)) lo=m; else hi=m;} res[i][j]=Math.floor(lo); }
-    done++;msg.textContent=`計算中 ${done}/${SF_DELAY.length*SF_DEC.length}`;await sleep();
-    if(gen!==crashGen) return false;
+// ---------- 任何時間差模式 ----------
+let anyMode=false;
+// 精細度：「目前值」模式是列數，「任何時間差」模式是追蹤的容許誤差（px）與找起點的掃描密度
+const RES={60:{tol:2,edgeN:20,gridN:4},120:{tol:1,edgeN:40,gridN:8},240:{tol:0.5,edgeN:80,gridN:12}};
+function setMode(on){
+  anyMode=on;
+  for(const b of document.querySelectorAll("#dtmode button")) b.setAttribute("aria-checked",String((b.dataset.v==="any")===on));
+  refreshAxes();crashChanged();
+}
+for(const b of document.querySelectorAll("#dtmode button")) b.addEventListener("click",()=>setMode(b.dataset.v==="any"));
+// 任何模式下時間差不能當座標軸
+function refreshAxes(){
+  const ok=p=>p.axis&&!(anyMode&&p.id==="dt");
+  for(const [id,other] of [["hx","hy"],["hy","hx"]]){
+    const el=document.getElementById(id), cur=el.value, ot=document.getElementById(other).value;
+    el.innerHTML=PARAMS.filter(ok).map(p=>`<option value="${p.id}">${p.label}（${p.unit}）</option>`).join("");
+    if(PARAMS.some(p=>p.id===cur&&ok(p))) el.value=cur;
+    else{el.value=PARAMS.find(p=>ok(p)&&p.id!==ot).id;axisDefaults(id,id+"0",id+"1");}
   }
-  msg.textContent=`完成。目前機車車速 ${S.m.v} km/h。`;
-  out.innerHTML=`<table><thead><tr><th>反應延遲</th>${SF_DEC.map(d=>`<th>${d} m/s²</th>`).join("")}</tr></thead><tbody>${
-    SF_DELAY.map((d,i)=>`<tr><td>${d} s${d===0.75?"（有預期）":d===1.6?"（突發）":""}</td>${res[i].map(v=>`<td class="num">${v}</td>`).join("")}</tr>`).join("")}</tbody></table>
-    <p class="hint">時間差在 ±3 s 內用解析判定逐點求解，並在餘裕的局部極大值處找峰頂，窄的會撞區間也找得到；速度以二分法求到約 0.3 km/h。反應延遲是從看得到警車任一角，到煞車開始作用的時間。</p>`;
+}
+async function runAny(gen){
+  const v=id=>document.getElementById(id).value, num=id=>Number(v(id)), msg=document.getElementById("hmsg");
+  const xId=v("hx"), yId=v("hy"), x0=num("hx0"), x1=num("hx1"), y0=num("hy0"), y1=num("hy1");
+  if(xId===yId){msg.textContent="橫軸與縱軸請選不同的參數。";return false;}
+  if(!(x1>x0&&y1>y0)){msg.textContent="最大值要大於最小值。";return false;}
+  const r=hcv.getBoundingClientRect(), W=Math.max(200,r.width-HMARG.l-HMARG.r), H=Math.max(120,r.height-HMARG.t-HMARG.b);
+  const t0=performance.now();let last=t0;
+  const tick=async f=>{if(performance.now()-last>40){msg.textContent=`計算中 ${Math.round(f*100)}%`;await sleep();last=performance.now();if(gen!==crashGen) throw "stop";}};
+  let A;
+  try{A=await solveAny(clone(S),xId,yId,[x0,x1],[y0,y1],{W,H,scan:2,...(RES[v("hres")]||RES[120])},tick);}
+  catch(e){if(e==="stop") return false;throw e;}
+  RG={mode:"any",key:regionKey(),xId,yId,x0,x1,y0,y1,...A,done:true,neverDone:true};
+  const st=A.stat;
+  msg.textContent=`完成（${((performance.now()-t0)/1000).toFixed(1)} s）。`
+    +(isFinite(st.D0)?`時間差範圍自動取 ${st.D0.toFixed(1)}～${st.D1.toFixed(1)} s。`:"這組設定下時間差只讓軌跡平移，不必限制範圍。")
+    +(st.capped?" 有些點在 ±30 s 的範圍邊緣仍會撞，多半是一方停在對方路徑上、另一方很晚才到。":"")
+    +(S.p.trig==="none"?" 警車不反應，結果包含機車停住後被晚到的警車撞上的情況。":"");
+  document.getElementById("hlegend").innerHTML=`<span><i style="background:${typeColor(1)}"></i>範圍內某個時間差會撞</span><span><i style="background:${typeColor(0)};outline:1px solid var(--line)"></i>任何時間差都不撞</span>`;
+  drawRegion();buildEq();anyNever();
   return true;
+}
+// 任何模式的「必定不會碰撞」：由掃描線上會撞的區段求兩軸的範圍
+function anyNever(){
+  const R=RG, xs=[], ys=[];
+  for(const s of R.spans) if(s.row.length){ys.push(s.y);for(const [a,b] of s.row) xs.push(a,b);}
+  const px=x=>R.x0+(R.x1-R.x0)*Math.max(0,Math.min(R.W,x))/R.W, py=y=>R.y0+(R.y1-R.y0)*Math.max(0,Math.min(R.H,y))/R.H;
+  const free=(lo,hi,a0,a1)=>lo===null?[[a0,a1]]:[...(lo>a0?[[a0,lo]]:[]),...(hi<a1?[[hi,a1]]:[])];
+  const sl=R.spans.length>1?R.spans[1].y-R.spans[0].y:2;
+  const lx=xs.length?px(Math.min(...xs)):null, hx=xs.length?px(Math.max(...xs)):null;
+  // 最靠邊的掃描線距圖框不到一條掃描線時，視為碰到圖框
+  const ly=ys.length?(Math.min(...ys)<=sl?R.y0:py(Math.min(...ys)-sl/2)):null, hy=ys.length?(Math.max(...ys)>=R.H-sl?R.y1:py(Math.max(...ys)+sl/2)):null;
+  const A1={id:R.xId,a0:R.x0,a1:R.x1,oid:R.yId,o0:R.y0,o1:R.y1}, A2={id:R.yId,a0:R.y0,a1:R.y1,oid:R.xId,o0:R.x0,o1:R.x1};
+  document.getElementById("hnever").innerHTML=[neverText(A1,free(lx,hx,R.x0,R.x1),true),neverText(A2,free(ly,hy,R.y0,R.y1),true)].map(t=>`<div>${t}</div>`).join("");
 }
 
 // ---------- 分頁 ----------
