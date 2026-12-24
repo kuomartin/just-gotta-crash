@@ -111,6 +111,7 @@ canvas#ph{display:block;width:100%;height:100%}
 .slrow input[type=range]{accent-color:var(--accent);padding:0;border:0;background:none}
 .slnote:empty{display:none}
 .lrow{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.sl.inert,.dtcard.inert{opacity:.45}
 .rst{padding:0 6px;font-size:12px;line-height:18px;color:var(--muted)}
 .stackf{display:flex;flex-direction:column;gap:10px}
 .flab{font-size:12px;color:var(--muted)}
@@ -1381,7 +1382,14 @@ function render(){
   document.getElementById("tlist").innerHTML=vis.map(([t,l,c])=>`<span><i style="background:${c}"></i>${l} <b>${t.toFixed(2)}</b></span>`).join("");
   document.getElementById("tnow").textContent=`t = ${tCur.toFixed(3)} s`;
   document.getElementById("link").value=shareLink();
-  draw();
+  markInert();draw();
+}
+// 「就是要撞」分頁上，座標軸參數（任何時間差模式另加時間差）由圖決定，參數欄的值不影響結果，顯示成灰色
+function markInert(){
+  const on=!document.getElementById("pane_crash").hidden, ids=on?[S.h.x,S.h.y,...(S.h.mode==="any"?["dt"]:[])]:[];
+  const tip="在碰撞區域圖上由座標軸決定，這裡的值不影響結果";
+  for(const el of document.querySelectorAll(".sl")){const x=ids.includes(el.dataset.id);el.classList.toggle("inert",x);el.title=x?tip:"";}
+  const dc=document.querySelector(".dtcard"), x=ids.includes("dt");dc.classList.toggle("inert",x);dc.title=x?tip:"";
 }
 
 let pending=0;
@@ -1607,10 +1615,10 @@ function regionKey(s=S){
 // 算過的結果依完整設定存最近 12 份；切回算過的設定（例如換回原本的反應動作）直接取用
 const CACHE=new Map(), CACHE_MAX=12;
 function cachePut(H){CACHE.delete(H.key);CACHE.set(H.key,H);while(CACHE.size>CACHE_MAX) CACHE.delete(CACHE.keys().next().value);}
-// 訊息開頭：新算的顯示耗時；取自快取的說明來源，耗時對使用者沒有意義
-function applyResult(H,cached){
-  RG=H;
-  document.getElementById("hmsg").textContent=(cached?(H.bg?"背景已預先算好，直接取用。":"之前算過，直接取用。"):`完成（${H.sec.toFixed(1)} s）。`)+H.ui.msg;
+// 訊息開頭標出結果來源（完成／快取／背景）與算出這張圖所花的時間總和（區域＋必定不會碰撞）
+function setMsg(){document.getElementById("hmsg").textContent=`${RG.src}（${RG.sec.toFixed(1)} s）。`+RG.ui.msg;}
+function applyResult(H,src="完成"){
+  RG=H;H.src=src;setMsg();
   document.getElementById("hlegend").innerHTML=H.ui.legend;
   document.getElementById("hnever").innerHTML=H.ui.never||"";
   drawRegion();buildEq();
@@ -1623,12 +1631,12 @@ function crashChanged(){
 async function runCrash(){
   poolCancel();
   const gen=++crashGen, key=regionKey(), hit=CACHE.get(key);
-  if(hit&&hit!==RG){cachePut(hit);applyResult(hit,true);}
+  if(hit&&hit!==RG){cachePut(hit);applyResult(hit,hit.bg?"背景":"快取");hit.bg=false;}
   else if(!RG||!RG.done||RG.key!==key){const H=await (anyMode?runAny(gen):runRegion(gen));if(!H) return;if(H.neverDone) cachePut(H);}
   else if(!RG.neverDone){
     // 上次被打斷、「必定不會碰撞」還沒算完：補算後才放進快取
     const nv=await runNever(gen,RG);if(nv===null) return;
-    RG.ui.never=nv;RG.neverDone=true;document.getElementById("hnever").innerHTML=nv;cachePut(RG);
+    RG.ui.never=nv;RG.neverDone=true;document.getElementById("hnever").innerHTML=nv;setMsg();cachePut(RG);
   }
   if(gen!==crashGen) return;
   await precompute(gen);
@@ -1682,14 +1690,14 @@ async function runRegion(gen,s=S,bg=false){
   if(!bg){applyResult(H);document.getElementById("hnever").textContent="計算必定不會碰撞的範圍…";}
   const nv=await runNever(gen,H,s);
   if(nv===null) return bg?false:H;
-  H.ui.never=nv;H.neverDone=true;
+  H.ui.never=nv;H.neverDone=true;if(!bg) setMsg();
   if(!bg) document.getElementById("hnever").innerHTML=nv;
   return H;
 }
 // 必定不會碰撞：每個座標軸上「不管另一軸是多少都不會撞」的範圍。
 // 先用各列結果粗分，再沿另一軸求解有沒有會撞的點，二分出邊界
 async function runNever(gen,H,s=S){
-  const base=clone(s), rows=H.rows;
+  const base=clone(s), rows=H.rows, t0=performance.now();
   const xs=Array.from({length:401},(_,i)=>H.x0+(H.x1-H.x0)*i/400);
   const axes=[
     {id:H.xId,a0:H.x0,a1:H.x1,oid:H.yId,o0:H.y0,o1:H.y1,coarse:xs.map(x=>[x,rows.some(r=>r.segs.some(g=>x>=g.x0&&x<=g.x1))])},
@@ -1711,6 +1719,7 @@ async function runNever(gen,H,s=S){
     if(!state) free.push([from,A.a1]);
     return neverText(A,free);
   });
+  H.sec+=(performance.now()-t0)/1000;
   return lines.map(t=>`<div>${t}</div>`).join("");
 }
 function neverText(A,free,any){
@@ -1899,12 +1908,12 @@ async function runAny(gen,s=S,bg=false){
   catch(e){if(e==="stop") return false;throw e;}
   if(gen!==crashGen) return false;
   const Hr={mode:"any",key:regionKey(s),xId,yId,x0,x1,y0,y1,...A,done:true,neverDone:true}, st=A.stat;
-  Hr.sec=(performance.now()-t0)/1000;Hr.bg=bg;
+  Hr.bg=bg;
   Hr.ui={msg:(isFinite(st.D0)?`時間差範圍自動取 ${st.D0.toFixed(1)}～${st.D1.toFixed(1)} s。`:"這組設定下時間差只讓軌跡平移，不必限制範圍。")
     +(st.capped?" 有些點在 ±30 s 的範圍邊緣仍會撞，多半是一方停在對方路徑上、另一方很晚才到。":"")
     +(s.p.trig==="none"?" 警車不反應，結果包含機車停住後被晚到的警車撞上的情況。":""),
     legend:`<span><i style="background:${typeColor(1)}"></i>範圍內某個時間差會撞</span><span><i style="background:${typeColor(0)};outline:1px solid var(--line)"></i>任何時間差都不撞</span>`};
-  Hr.ui.never=anyNever(Hr);
+  Hr.ui.never=anyNever(Hr);Hr.sec=(performance.now()-t0)/1000;
   if(!bg) applyResult(Hr);
   return Hr;
 }
@@ -1934,7 +1943,7 @@ function selectTab(k,focus){
   document.querySelector(".app").classList.toggle("solo",k==="set");
   if(focus) document.getElementById("tab_"+k).focus();
   try{localStorage.setItem("crash-sim-tab",k);}catch{}
-  document.getElementById("link").value=shareLink();
+  document.getElementById("link").value=shareLink();markInert();
   if(k==="crash") crashChanged();
 }
 for(const t of TABS){const b=document.getElementById("tab_"+t);
