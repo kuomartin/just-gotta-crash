@@ -88,6 +88,7 @@ h2{font-size:16px;margin:0;text-wrap:balance}
 .go button{width:100%}
 .hmwrap{position:relative;aspect-ratio:16/10;max-width:100%}
 canvas#hm{display:block;width:100%;height:100%;cursor:crosshair}
+.tip{position:absolute;left:0;top:0;pointer-events:none;max-width:min(320px,90%);background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:12px;line-height:1.5;box-shadow:0 4px 14px rgba(0,0,0,.25);z-index:2}
 .dtcard{display:flex;flex-direction:column;gap:6px;border-color:var(--accent)}
 .dthead{font-weight:700}
 .dtrow{display:grid;grid-template-columns:minmax(0,1fr) 6.5em auto;gap:8px;align-items:center}
@@ -190,7 +191,7 @@ canvas#ph{display:block;width:100%;height:100%}
           <span><i style="background:var(--bad)"></i>外框重疊</span>
           <span><i style="background:var(--moto);opacity:.45"></i>機車看得到警車</span>
           <span><i style="background:var(--police);opacity:.45"></i>警車看得到機車</span>
-          <span>● 看到對方　■ 開始反應　○ 接觸　虛線：不反應時的軌跡</span>
+          <span>● 看到對方　■ 開始反應　○ 接觸　白點：時間軸目前的時刻　虛線：不反應時的軌跡</span>
         </div>
       </section>
     </div>
@@ -213,10 +214,10 @@ canvas#ph{display:block;width:100%;height:100%}
         </div>
         <p class="hint" id="hmsg"></p>
         <p class="hint" id="hbest" hidden>有車輛的反應動作設為「最有利」：圖上「不會撞」表示三種反應中至少有一種避得開。這是可避免性的上限，不是建議。</p>
-        <div class="hmwrap"><canvas id="hm" aria-label="碰撞區域圖"></canvas></div>
+        <div class="hmwrap"><canvas id="hm" aria-label="碰撞區域圖"></canvas><div class="tip" id="htip" role="tooltip" hidden></div></div>
         <div class="tlist" id="hlegend"></div>
         <div id="hnever"></div>
-        <p class="hint" id="hhover">把游標移到圖上可以看該點的結果；靠近邊界時，下方對應的方程式會標亮。</p>
+        <p class="hint" id="hhover">把游標移到圖上（觸控裝置點一下）可以看該點的結果；靠近邊界時，下方對應的方程式會標亮。空心圓與虛線標的是右側參數欄的目前情境。</p>
       </section>
 
       <section class="card stack" aria-labelledby="eq_h">
@@ -1653,12 +1654,17 @@ function drawRegion(){
   hctx.font="12px "+css("--sans");hctx.fillStyle=css("--fg");
   hctx.textAlign="center";hctx.fillText(`${P(xId).label}（${P(xId).unit}）`,HMARG.l+pw/2,r.height-6);
   hctx.save();hctx.translate(14,HMARG.t+ph/2);hctx.rotate(-Math.PI/2);hctx.fillText(`${P(yId).label}（${P(yId).unit}）`,0,0);hctx.restore();
-  // 目前情境的位置
+  // 右側參數欄目前情境的位置（不跟著滑鼠）：淡虛線十字＋空心圓＋「目前情境」標籤
   const cx=getP(S,xId), cy=getP(S,yId);
   if(cx>=x0&&cx<=x1&&cy>=y0&&cy<=y1){
-    hctx.strokeStyle=css("--fg");hctx.lineWidth=1.5;hctx.setLineDash([4,3]);
-    hctx.beginPath();hctx.moveTo(X(cx),HMARG.t);hctx.lineTo(X(cx),HMARG.t+ph);hctx.moveTo(HMARG.l,Y(cy));hctx.lineTo(HMARG.l+pw,Y(cy));hctx.stroke();hctx.setLineDash([]);
-    hctx.beginPath();hctx.arc(X(cx),Y(cy),5,0,7);hctx.fillStyle=css("--fg");hctx.fill();
+    const px=X(cx),py=Y(cy);
+    hctx.strokeStyle=hexA(css("--fg"),0.55);hctx.lineWidth=1;hctx.setLineDash([4,4]);
+    hctx.beginPath();hctx.moveTo(px,HMARG.t);hctx.lineTo(px,HMARG.t+ph);hctx.moveTo(HMARG.l,py);hctx.lineTo(HMARG.l+pw,py);hctx.stroke();hctx.setLineDash([]);
+    hctx.beginPath();hctx.arc(px,py,5.5,0,7);hctx.fillStyle=css("--panel");hctx.fill();hctx.strokeStyle=css("--fg");hctx.lineWidth=2;hctx.stroke();
+    hctx.font="12px "+css("--sans");const tw=hctx.measureText("目前情境").width, right=px+10+tw<=HMARG.l+pw, up=py-10>=HMARG.t+12;
+    const lx=right?px+9:px-9-tw, ly=up?py-9:py+18;
+    hctx.fillStyle=hexA(css("--panel"),0.85);hctx.fillRect(lx-3,ly-12,tw+6,16);
+    hctx.fillStyle=css("--fg");hctx.textAlign="left";hctx.fillText("目前情境",lx,ly);
   }
 }
 // 「目前值」模式：相鄰兩列結構相同就連成四邊形；不同（區間出現、消失或型態改變）就各畫半列，不硬連
@@ -1708,22 +1714,38 @@ function setHot(k){
   if(k===hot) return; hot=k; drawRegion();
   for(const tr of document.querySelectorAll("#eqout tr[data-key]")) tr.classList.toggle("hot",tr.dataset.key===k);
 }
-hcv.addEventListener("mousemove",e=>{
-  const h=heatAt(e), out=document.getElementById("hhover");
-  if(!h){out.textContent="把游標移到圖上可以看該點的結果；靠近邊界時，下方對應的方程式會標亮。";setHot(null);return;}
-  setHot(h.key);
+// 游標所在點的結果
+function hoverLines(h){
   const w=clone(S);setP(w,RG.xId,h.x);setP(w,RG.yId,h.y);
-  const head=`${P(RG.xId).label} ${h.x.toFixed(2)}、${P(RG.yId).label} ${h.y.toFixed(2)}`;
+  const head=`${P(RG.xId).label} ${h.x.toFixed(2)} ${P(RG.xId).unit}、${P(RG.yId).label} ${h.y.toFixed(2)} ${P(RG.yId).unit}`;
   if(RG.mode==="any"){
     const {g,iv}=hitIntervals(w);
-    if(!(g.Phi>=0)){out.textContent=`${head}：任何時間差都不撞`;return;}
+    if(!(g.Phi>=0)) return [head,"任何時間差都不撞"];
     const ww=clone(w);ww.dt=g.dt;
-    out.textContent=`${head}：最危險的時間差 ${g.dt.toFixed(2)} s（${impact(analyze(ww)).text}）；會撞的時間差 ${iv.map(([a,b])=>`${a.toFixed(2)}～${b.toFixed(2)}`).join("、")||"—"} s`;
-    return;
+    return [head,`最危險的時間差 ${g.dt.toFixed(2)} s：${impact(analyze(ww)).text}`,`會撞的時間差 ${iv.map(([a,b])=>`${a.toFixed(2)}～${b.toFixed(2)}`).join("、")||"—"} s`];
   }
-  out.textContent=`${head}：${impact(analyze(w)).text}`;
-});
-hcv.addEventListener("mouseleave",()=>setHot(null));
+  return [head,impact(analyze(w)).text];
+}
+// 懸浮框跟著游標；靠近右緣或下緣時翻到游標另一側，不超出圖框。滑鼠離開就隱藏；觸控裝置點一下顯示，點圖外隱藏
+const tip=document.getElementById("htip");let tipFrame=0,tipEv=null;
+function hideTip(){tip.hidden=true;cancelAnimationFrame(tipFrame);tipEv=null;setHot(null);}
+function showTip(e){
+  tipEv=e;cancelAnimationFrame(tipFrame);
+  tipFrame=requestAnimationFrame(()=>{
+    const ev=tipEv;if(!ev) return;
+    const h=heatAt(ev);if(!h){hideTip();return;}
+    setHot(h.key);
+    tip.replaceChildren(...hoverLines(h).map((t,i)=>{const d=document.createElement("div");d.textContent=t;if(!i) d.style.color="var(--muted)";return d;}));
+    tip.hidden=false;
+    const wr=tip.parentElement.getBoundingClientRect(), x=ev.clientX-wr.left, y=ev.clientY-wr.top, tw=tip.offsetWidth, th=tip.offsetHeight, g=14;
+    const left=x+g+tw<=wr.width?x+g:Math.max(0,x-g-tw), top=y+g+th<=wr.height?y+g:Math.max(0,y-g-th);
+    tip.style.transform=`translate(${Math.round(left)}px,${Math.round(top)}px)`;
+  });
+}
+hcv.addEventListener("pointermove",e=>{if(e.pointerType!=="touch") showTip(e);});
+hcv.addEventListener("pointerdown",e=>{if(e.pointerType==="touch") showTip(e);});
+hcv.addEventListener("pointerleave",e=>{if(e.pointerType!=="touch") hideTip();});
+document.addEventListener("pointerdown",e=>{if(e.pointerType==="touch"&&e.target!==hcv&&!tip.hidden) hideTip();});
 new ResizeObserver(()=>drawRegion()).observe(hcv);
 
 // ---------- 邊界方程式 ----------
