@@ -460,35 +460,58 @@ function breaks(V,t0,t1){
 // 這些條件對兩車位置是雙線性的，沿時間是不超過 4 次的多項式；相鄰兩根之間取中點判斷即可
 function firstSee(vi,vj,occ,t0,t1){
   if(sees(vi,vj,t0,occ)) return t0;
-  const Pi=upieces(vi), Pj=upieces(vj), cuts=breaks([vi,vj],t0,t1), ev=[];
+  const Pi=upieces(vi), Pj=upieces(vj), cuts=breaks([vi,vj],t0,t1);
   const vline=(base,dir,u)=>[padd([base[0]],pscale(u,dir[0])),padd([base[1]],pscale(u,dir[1]))];
   const vcross=(A,B)=>psub(pmul(A[0],B[1]),pmul(A[1],B[0]));
   const rel=(X,O)=>[padd(X[0],[-O[0]]),padd(X[1],[-O[1]])];
   const offs=rectAt(vj,0).map(c=>sub(c,vj.C)), E0=sub(vi.C,mul(vi.dir,vi.eye));
+  // 逐段找：先找到看得到的時段就停，不必把後面時段的事件都算完
   for(let s=0;s+1<cuts.length;s++){
     const a=cuts[s],b=cuts[s+1],mid=(a+b)/2; if(b-a<1e-12) continue;
-    const e=vline(E0,vi.dir,pieceAt(Pi,mid)), uj=pieceAt(Pj,mid);
-    for(const o of occ){ if(!o.on) continue; const Q=o.pts;
-      for(let i=0;i<Q.length;i++){const d=sub(Q[(i+1)%Q.length],Q[i]);ev.push(...roots(vcross([[d[0]],[d[1]]],rel(e,Q[i])),a,b));}
-      for(const off of offs){
-        const c=vline(add(vj.C,off),vj.dir,uj), ce=[psub(c[0],e[0]),psub(c[1],e[1])];
-        for(const V of Q) ev.push(...roots(vcross(ce,[padd([V[0]],pscale(e[0],-1)),padd([V[1]],pscale(e[1],-1))]),a,b));
-        for(let i=0;i<Q.length;i++){const d=sub(Q[(i+1)%Q.length],Q[i]);ev.push(...roots(vcross([[d[0]],[d[1]]],rel(c,Q[i])),a,b));}
+    const ui=pieceAt(Pi,mid), uj=pieceAt(Pj,mid), ev=[];
+    if(ui[2]===0&&uj[2]===0){
+      // 兩車都在定速：眼睛與車角都是 t 的一次式，每個條件都是二次式，直接用公式解
+      const Ep=add(E0,mul(vi.dir,ui[0])), Ev=mul(vi.dir,ui[1]);
+      const q=(c0,c1,c2)=>{for(const t of roots([c0,c1,c2],a,b)) ev.push(t);};
+      const lin=(d,P,Pv,Q)=>q(cross(d,sub(P,Q)),cross(d,Pv),0);
+      for(const o of occ){ if(!o.on) continue; const Q=o.pts;
+        for(let i=0;i<Q.length;i++) lin(sub(Q[(i+1)%Q.length],Q[i]),Ep,Ev,Q[i]);
+        for(const off of offs){
+          const Cp=add(add(vj.C,off),mul(vj.dir,uj[0])), Cv=mul(vj.dir,uj[1]), D0=sub(Cp,Ep), Dv=sub(Cv,Ev), Gv=mul(Ev,-1);
+          for(const V of Q){const G0=sub(V,Ep);q(cross(D0,G0),cross(D0,Gv)+cross(Dv,G0),cross(Dv,Gv));}
+          for(let i=0;i<Q.length;i++) lin(sub(Q[(i+1)%Q.length],Q[i]),Cp,Cv,Q[i]);
+        }
+      }
+    }else{
+      const e=vline(E0,vi.dir,ui);
+      for(const o of occ){ if(!o.on) continue; const Q=o.pts;
+        for(let i=0;i<Q.length;i++){const d=sub(Q[(i+1)%Q.length],Q[i]);ev.push(...roots(vcross([[d[0]],[d[1]]],rel(e,Q[i])),a,b));}
+        for(const off of offs){
+          const c=vline(add(vj.C,off),vj.dir,uj), ce=[psub(c[0],e[0]),psub(c[1],e[1])];
+          for(const V of Q) ev.push(...roots(vcross(ce,[padd([V[0]],pscale(e[0],-1)),padd([V[1]],pscale(e[1],-1))]),a,b));
+          for(let i=0;i<Q.length;i++){const d=sub(Q[(i+1)%Q.length],Q[i]);ev.push(...roots(vcross([[d[0]],[d[1]]],rel(c,Q[i])),a,b));}
+        }
       }
     }
+    ev.push(a,b);ev.sort((x,y)=>x-y);
+    for(let k=0;k+1<ev.length;k++){const x=ev[k],y=ev[k+1];if(y-x<1e-12) continue;if(sees(vi,vj,(x+y)/2,occ)) return x;}
   }
-  ev.sort((x,y)=>x-y);
-  for(let k=0;k<ev.length;k++){const a=ev[k],b=k+1<ev.length?ev[k+1]:t1;if(b-a<1e-12) continue;if(sees(vi,vj,(a+b)/2,occ)) return a;}
   return null;
 }
 // 依看到的先後處理：先看到的一方開始反應後，再重算另一方
 function reactions(V,s,t0,t1,keys){
-  const see={m:null,p:null}, left=new Set(keys);
+  const see={m:null,p:null}, left=new Set(keys), cand={};
+  for(const i of left) cand[i]=firstSee(V[i],V[i==="m"?"p":"m"],s.occ,t0,t1);
   while(left.size){
     let k=null,tk=Infinity;
-    for(const i of left){const t=firstSee(V[i],V[i==="m"?"p":"m"],s.occ,t0,t1);if(t!==null&&t<tk){tk=t;k=i;}}
+    for(const i of left) if(cand[i]!==null&&cand[i]<tk){tk=cand[i];k=i;}
     if(k===null) break;
-    see[k]=tk;left.delete(k);if(s[k].trig==="sight") V[k].tr=tk+s[k].delay;
+    see[k]=tk;left.delete(k);
+    if(s[k].trig==="sight"){
+      V[k].tr=tk+s[k].delay;
+      // 反應只改變它之後的運動：另一方若在那之前就看到，結果不變
+      for(const i of left) if(cand[i]===null||cand[i]>V[k].tr) cand[i]=firstSee(V[i],V[k],s.occ,t0,t1);
+    }
   }
   return see;
 }
